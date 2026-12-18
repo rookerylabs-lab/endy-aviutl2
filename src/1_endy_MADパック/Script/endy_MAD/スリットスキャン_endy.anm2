@@ -1,0 +1,52 @@
+--label:endy\動き・時間
+--information:スリットスキャン (endy) v0.1 ※動画ファイル専用。帯ごとに少しずつ過去の映像を出して、時間がずれて流れる不思議な映像にする。本体のすぐ下に置く
+--track@n:帯の数,2,48,12,1
+--select@dir:帯の向き,横の帯=0,縦の帯=1,真ん中から=2
+--track@delay:1本ごとの遅れ(コマ),0,30,2,1
+--check@rev:遅れる向きを逆に,0
+--select@outside:最初の部分,そのまま=0,止める=1
+
+local file = obj.getvalue("動画ファイル", "ファイル")
+if not file or file == "" then return end
+local W, H = obj.w, obj.h
+if W <= 0 or H <= 0 then return end
+local fr = obj.framerate
+
+-- 指定した時刻（オブジェクト基準の秒）の、元動画での再生位置
+local p0  = tonumber(obj.getvalue("動画ファイル", "再生位置", 0)) or 0
+local pn  = tonumber(obj.getvalue("動画ファイル", "再生位置", obj.time)) or 0
+local spd = (tonumber(obj.getvalue("動画ファイル", "再生速度", 0)) or 100) / 100
+local moving = math.abs(pn - p0) > 0.0001
+local function posAt(tt)
+    if moving then
+        return tonumber(obj.getvalue("動画ファイル", "再生位置", tt)) or (p0 + tt * spd)
+    end
+    return p0 + tt * spd
+end
+
+local N = math.max(2, math.floor(n))
+obj.setoption("drawtarget", "tempbuffer", W, H)
+for i = 0, N - 1 do
+    local rank = i
+    if dir == 2 then rank = math.floor(math.abs(i - (N - 1) / 2) + 0.5) end
+    if rev == 1 then rank = (dir == 2) and (math.floor((N - 1) / 2 + 0.5) - rank) or (N - 1 - i) end
+    local tt = obj.time - rank * delay / fr
+    if tt < 0 then tt = (outside == 1) and 0 or tt end
+    if tt < 0 then tt = 0 end
+    obj.load("movie", file, math.max(posAt(tt), 0))
+    local iw, ih = obj.w, obj.h
+    if iw > 0 and ih > 0 then
+        if dir == 1 then
+            local x0, x1 = W * i / N, W * (i + 1) / N
+            obj.drawpoly(x0 - W / 2, -H / 2, 0, x1 - W / 2, -H / 2, 0, x1 - W / 2, H / 2, 0, x0 - W / 2, H / 2, 0,
+                iw * i / N, 0, iw * (i + 1) / N, 0, iw * (i + 1) / N, ih, iw * i / N, ih)
+        else
+            local y0, y1 = H * i / N, H * (i + 1) / N
+            obj.drawpoly(-W / 2, y0 - H / 2, 0, W / 2, y0 - H / 2, 0, W / 2, y1 - H / 2, 0, -W / 2, y1 - H / 2, 0,
+                0, ih * i / N, iw, ih * i / N, iw, ih * (i + 1) / N, 0, ih * (i + 1) / N)
+        end
+    end
+end
+obj.setoption("drawtarget", "framebuffer")
+obj.load("tempbuffer")
+obj.setoption("draw_state", false)

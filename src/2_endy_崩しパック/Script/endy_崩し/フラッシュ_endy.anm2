@@ -1,0 +1,62 @@
+--label:endy\光・色
+--filter
+--information:フラッシュ (endy) v0.1
+--track@amount:強さ,0,100,100,0.1
+--track@len:長さ(秒),0.01,5,0.3,0.01
+--select@pos:タイミング,先頭から減衰=0,末尾へ増加=1,中央ピーク=2
+--select@mode:種類,白飛び=0,加算=1
+--color@col:色,0xffffff
+--hide@len:pos==2
+--[[pixelshader@psmain:
+cbuffer constant0 : register(b0) {
+    float amount;   // 0.0〜1.0（時間の変化を掛けた後の強さ）
+    float cr;
+    float cg;
+    float cb;
+    float mode;     // 0=白飛び 1=加算
+};
+Texture2D    tex0 : register(t0);
+SamplerState smp0 : register(s0);
+float4 psmain(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target {
+    float4 c = tex0.Sample(smp0, uv);
+    float3 f = float3(cr, cg, cb) * c.a;   // 透明部分は光らせない
+    if (mode < 0.5) {
+        c.rgb = lerp(c.rgb, f, amount);
+    } else {
+        c.rgb = min(c.rgb + f * amount, c.a);
+    }
+    return c;
+}
+]]
+
+-- 時間による強さの変化(0〜1)
+--   先頭から減衰: 置いた瞬間が最大で、長さ(秒)かけて消える
+--   末尾へ増加  : 終わりに向かって強くなり、最後の瞬間が最大
+--   中央ピーク  : 置いたオブジェクトの真ん中が最大（カットをまたいで置く用）
+local function envelope(p, length)
+    local t, total = obj.time, obj.totaltime
+    if p == 0 then
+        if t >= length then return 0 end
+        local k = 1 - t / length
+        return k * k
+    elseif p == 1 then
+        local r = total - t
+        if r >= length then return 0 end
+        local k = 1 - r / length
+        return k * k
+    else
+        local half = total / 2
+        if half <= 0 then return 1 end
+        local k = 1 - math.abs(t - half) / half
+        if k < 0 then k = 0 end
+        return k * k
+    end
+end
+
+local e = envelope(pos, len) * amount / 100
+if e > 0 then
+    local r = math.floor(col / 65536) % 256 / 255
+    local g = math.floor(col / 256) % 256 / 255
+    local b = col % 256 / 255
+    obj.pixelshader("psmain", "object", "object", { e, r, g, b, mode }, "copy", "clamp")
+end

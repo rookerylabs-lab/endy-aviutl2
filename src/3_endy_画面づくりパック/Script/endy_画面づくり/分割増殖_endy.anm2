@@ -1,0 +1,46 @@
+--label:endy\画面づくり
+--filter
+--information:分割増殖 (endy) v0.1 ※画面を2×2・3×3…に分けて同じ映像を並べる。鏡写しや中心のずれで「増殖していく」感じに。拍ごとに分割数を増やすこともできる
+--track@n:分割数,1,8,2,1
+--check@mirror:鏡写しにする,1
+--track@dx:ずれX(%),-50,50,0,0.1
+--track@dy:ずれY(%),-50,50,0,0.1
+--track@drift:ずれの揺れ(回/秒),0,10,0.5,0.01
+--track@damp:揺れの大きさ(%),0,50,8,0.1
+--check@beatgrow:拍ごとに分割を増やす,0
+--track@maxn:増やす上限,2,8,4,1
+--track@bpm:BPM(グリッド未設定時),40,300,120,0.01
+--hide@maxn:beatgrow==0
+--hide@bpm:beatgrow==0
+--[[pixelshader@psmain:
+cbuffer constant0 : register(b0) {
+    float n;
+    float mirror;
+    float ox;
+    float oy;
+};
+Texture2D    tex0 : register(t0);
+SamplerState smp0 : register(s0);
+float4 psmain(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target {
+    float2 p    = uv * n + float2(ox, oy);
+    float2 cell = floor(p);
+    float2 f    = p - cell;
+    if (mirror > 0.5) {
+        if (fmod(abs(cell.x), 2.0) > 0.5) f.x = 1.0 - f.x;
+        if (fmod(abs(cell.y), 2.0) > 0.5) f.y = 1.0 - f.y;
+    }
+    return tex0.Sample(smp0, f);
+}
+]]
+local N = n
+if beatgrow == 1 then
+    local tempo, _, offset = obj.getinfo("bpm")
+    if not tempo or tempo <= 0 then tempo, offset = bpm, 0 end
+    local st = obj.frame_s / obj.framerate
+    local beats = ((obj.frame_s + obj.frame) / obj.framerate - (offset or 0)) * tempo / 60
+    local b0 = math.floor((st - (offset or 0)) * tempo / 60 + 0.5)
+    N = math.min(n + math.max(math.floor(beats - b0), 0), maxn)
+end
+local ox = dx / 100 + math.sin(obj.time * drift * 2 * math.pi) * damp / 100
+local oy = dy / 100 + math.cos(obj.time * drift * 2 * math.pi * 0.83) * damp / 100
+obj.pixelshader("psmain", "object", "object", { N, mirror, ox * N, oy * N }, "copy", "mirror")

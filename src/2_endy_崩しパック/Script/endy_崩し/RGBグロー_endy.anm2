@@ -1,0 +1,113 @@
+--label:endy\光・色
+--filter
+--information:RGBグロー (endy) v0.2
+--track@th:しきい値,0,100,50,0.1
+--track@radius:範囲(px),1,300,30,0.1
+--track@strength:強さ(%),0,500,120,0.1
+--track@split:色ずれ(px),0,100,6,0.1
+--track@flick:ちらつき,0,100,0,0.1
+--track@fspeed:ちらつき速度,0,60,12,0.1
+--color@col:発光色,0xffffff
+--track@ray:放射ブラー,0,100,0,0.1,なし
+--track@raylen:放射の長さ(%),1,100,30,0.1
+--track@rcx:放射の中心X,-4000,4000,0,0.1
+--track@rcy:放射の中心Y,-4000,4000,0,0.1
+--[[pixelshader@psray:
+cbuffer constant0 : register(b0) {
+    float th;
+    float ray;      // 強さ 0〜1
+    float rlen;     // 長さ 0〜1
+    float cu;       // 中心（UV）
+    float cv;
+    float tr;
+    float tg;
+    float tb;
+};
+Texture2D    tex0 : register(t0);
+SamplerState smp0 : register(s0);
+float bright(float4 c) {
+    float m = max(c.r, max(c.g, c.b));
+    return saturate((m - th) / max(1.0 - th, 0.0001));
+}
+float4 psray(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target {
+    // 中心に向かって明るい部分を拾い集める＝光の筋が中心から外へ伸びる
+    float2 dir = (float2(cu, cv) - uv) * rlen;
+    float3 acc = float3(0, 0, 0);
+    float  wsum = 0.0;
+    [unroll] for (int i = 0; i < 32; i++) {
+        float  f  = i / 31.0;
+        float4 s  = tex0.Sample(smp0, uv + dir * f);
+        float  wt = 1.0 - f * 0.85;
+        acc  += s.rgb * bright(s) * wt;
+        wsum += wt;
+    }
+    float3 rays = acc / wsum * ray * 2.5 * float3(tr, tg, tb);
+    float4 c = tex0.Sample(smp0, uv);
+    float  a = saturate(max(c.a, max(rays.r, max(rays.g, rays.b))));
+    return float4(min(c.rgb + rays, a), a);
+}
+]]
+--[[pixelshader@psmain:
+cbuffer constant0 : register(b0) {
+    float w;
+    float h;
+    float th;         // しきい値 0〜1
+    float radius;     // 範囲（ピクセル）
+    float strength;   // 強さ（1.0=100%）
+    float split;      // 光のRGBを左右にずらす量（ピクセル）
+    float tr;
+    float tg;
+    float tb;
+};
+Texture2D    tex0 : register(t0);
+SamplerState smp0 : register(s0);
+float bright(float4 c) {
+    float m = max(c.r, max(c.g, c.b));
+    return saturate((m - th) / max(1.0 - th, 0.0001));
+}
+float4 psmain(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target {
+    float2 size = float2(w, h);
+    float2 sx   = float2(split / w, 0.0);
+    float3 acc  = float3(0, 0, 0);
+    float  wsum = 0.0;
+    // 円盤状に48点を散らして、明るい部分だけをぼかし集める
+    [unroll] for (int i = 0; i < 48; i++) {
+        float  r  = radius * sqrt((i + 0.5) / 48.0);
+        float  a  = i * 2.39996323;
+        float2 o  = float2(cos(a), sin(a)) * r / size;
+        float  wt = exp(-2.0 * (r / radius) * (r / radius));
+        float4 sR = tex0.Sample(smp0, uv + o + sx);
+        float4 sG = tex0.Sample(smp0, uv + o);
+        float4 sB = tex0.Sample(smp0, uv + o - sx);
+        acc  += float3(sR.r * bright(sR), sG.g * bright(sG), sB.b * bright(sB)) * wt;
+        wsum += wt;
+    }
+    float3 glow = acc / wsum * strength * float3(tr, tg, tb);
+    float4 c    = tex0.Sample(smp0, uv);
+    float  a    = saturate(max(c.a, max(glow.r, max(glow.g, glow.b))));
+    return float4(min(c.rgb + glow, a), a);
+}
+]]
+
+local s = strength / 100
+if flick > 0 then
+    local i = math.floor(obj.time * fspeed)
+    s = s * (1 - flick / 100 * obj.rand(0, 1000, 1, i) / 1000)
+end
+
+if s > 0 then
+    -- 普通のオブジェクトにかける時は、光が画像の端で切れないよう余白を足す
+    if not obj.getinfo("filter") then
+        local m = math.ceil(radius + split)
+        obj.effect("領域拡張", "上", m, "下", m, "左", m, "右", m)
+    end
+    local r = math.floor(col / 65536) % 256 / 255
+    local g = math.floor(col / 256) % 256 / 255
+    local b = col % 256 / 255
+    if ray > 0 then
+        obj.pixelshader("psray", "object", "object",
+            { th / 100, ray / 100, raylen / 100, 0.5 + rcx / obj.w, 0.5 + rcy / obj.h, r, g, b }, "copy", "clamp")
+    end
+    obj.pixelshader("psmain", "object", "object",
+        { obj.w, obj.h, th / 100, radius, s, split, r, g, b }, "copy", "clamp")
+end

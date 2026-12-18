@@ -1,0 +1,114 @@
+--label:endy\ビート・音
+--filter
+--information:ビートパンチ (endy) v0.1 ※タイムラインのBPM（グリッド）に合わせて、拍ごとに自動でズーム・揺れ・色ずれ・フラッシュ・ストロボ。曲の長さ分のフィルタオブジェクトに1つ置くだけ
+--track@per:何拍ごと,0.25,8,1,0.01
+--track@phase:拍のずれ(拍),-4,4,0,0.01
+--track@decay:戻る速さ(秒),0.03,2,0.22,0.01
+--track@zoom:ズーム(%),0,100,10,0.1
+--track@blur:ズームブラー,0,100,40,0.1
+--track@shake:シェイク(px),0,300,16,0.1
+--track@rgb:色ずれ(px),0,100,10,0.1
+--track@flash:フラッシュ,0,100,30,0.1
+--select@strobe:ストロボ,なし=0,反転を混ぜる=1,色で塗る=2,白黒=3
+--color@scol:ストロボの色,0xff2040
+--track@sfreq:ストロボの頻度(%),0,100,35,0.1
+--track@sframes:ストロボの長さ(コマ),1,10,2,1
+--check@accent:小節の頭を強く,1
+--track@bpm:BPM(グリッド未設定時),40,300,120,0.01
+--hide@scol:strobe~=2
+--hide@sfreq:strobe==0
+--hide@sframes:strobe==0
+--[[pixelshader@psmain:
+cbuffer constant0 : register(b0) {
+    float w;
+    float h;
+    float s;        // 拡大率（1=等倍）
+    float blur;     // ズームブラーの量
+    float ox;       // ずらし（px）
+    float oy;
+    float rot;      // 回転（ラジアン）
+    float rgb;      // 色ずれ（px）
+    float flash;    // 0〜1
+    float smode;    // ストロボの種類（0=なし）
+    float sr; float sg; float sb;
+};
+Texture2D    tex0 : register(t0);
+SamplerState smp0 : register(s0);
+
+float2 xf(float2 uv, float sc) {
+    float2 p = (uv - 0.5) * float2(w, h);
+    float cs = cos(rot), sn = sin(rot);
+    p = float2(cs * p.x + sn * p.y, -sn * p.x + cs * p.y) / sc - float2(ox, oy);
+    return p / float2(w, h) + 0.5;
+}
+float4 psmain(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target {
+    float2 dir = normalize(uv - 0.5 + 0.0001) * rgb / float2(w, h);
+    float4 acc = float4(0, 0, 0, 0);
+    [unroll] for (int i = 0; i < 10; i++) {
+        float  sc = s * (1.0 + blur * i / 9.0);
+        float2 u  = xf(uv, sc);
+        float4 g  = tex0.Sample(smp0, u);
+        acc.r += tex0.Sample(smp0, u + dir).r;
+        acc.g += g.g;
+        acc.b += tex0.Sample(smp0, u - dir).b;
+        acc.a += g.a;
+    }
+    float4 c = acc / 10.0;
+    c.rgb = min(c.rgb + flash * c.a, c.a);
+    if (smode > 0.5 && smode < 1.5) {
+        c.rgb = c.a - c.rgb;
+    } else if (smode > 1.5 && smode < 2.5) {
+        float L = dot(c.rgb, float3(0.299, 0.587, 0.114));
+        c.rgb = lerp(float3(sr, sg, sb) * c.a, float3(1, 1, 1) * c.a, saturate(L * 1.4 - 0.4) * 0.6);
+    } else if (smode > 2.5) {
+        float L = dot(c.rgb, float3(0.299, 0.587, 0.114));
+        float v = step(0.45 * c.a, L) * c.a;
+        c.rgb = float3(v, v, v);
+    }
+    return c;
+}
+]]
+
+local tempo, nbeat, offset = obj.getinfo("bpm")
+if not tempo or tempo <= 0 then tempo, nbeat, offset = bpm, 4, 0 end
+nbeat = math.max(math.floor(nbeat or 4), 1)
+offset = offset or 0
+local spb   = 60 / tempo
+local unit  = spb * per
+local t     = (obj.frame_s + obj.frame) / obj.framerate - offset - phase * spb
+if t < 0 then return end
+
+local hit   = math.floor(t / unit)          -- 何回目のヒットか
+local dt    = t - hit * unit                -- ヒットからの秒数
+local env   = (1 - math.min(dt / decay, 1)) ^ 2
+local power = 1
+if accent == 1 then
+    local beatPos = hit * per                  -- 何拍目に当たるか
+    if beatPos % nbeat < 0.0001 then power = 1.6 end
+end
+env = env * power
+
+-- 揺れの向きはヒットごとに変える
+local a  = obj.rand(0, 6283, 61, hit) / 1000
+local wob = math.cos(dt * 55)
+local ox = math.cos(a) * shake * env * wob
+local oy = math.sin(a) * shake * env * wob
+local rot = math.rad(obj.rand(-100, 100, 62, hit) / 100 * 2) * env * wob
+
+-- ストロボ：ヒットの最初の数コマだけ、一定の確率で
+local smode = 0
+if strobe > 0 and dt < sframes / obj.framerate and obj.rand(0, 99, 63, hit) < sfreq then
+    smode = strobe
+end
+local sr = math.floor(scol / 65536) % 256 / 255
+local sg = math.floor(scol / 256) % 256 / 255
+local sb = scol % 256 / 255
+
+if env <= 0.001 and smode == 0 then return end
+-- 揺れで端が見えないぶん、少しだけ拡大を足す
+local sc = 1 + zoom / 100 * env
+sc = math.max(sc, 1 + 2 * (math.abs(ox) + math.abs(oy)) / math.max(math.min(obj.w, obj.h), 1) + math.abs(rot) * 1.5)
+obj.pixelshader("psmain", "object", "object", {
+    obj.w, obj.h, sc, blur / 100 * 0.08 * env, ox, oy, rot,
+    rgb * env, flash / 100 * env, smode, sr, sg, sb,
+}, "copy", "clamp")

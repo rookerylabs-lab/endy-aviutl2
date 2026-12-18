@@ -1,0 +1,97 @@
+--label:endy\崩し
+--information:砕け散る (endy) v0.1 ※文字や画像がガラスのように割れて飛び散る。テキストは「文字毎に個別オブジェクト」をオフで使う
+--track@t0:割れる時刻(秒),0,60,0.5,0.01
+--track@cols:横の破片数,2,40,10,1
+--track@rows:縦の破片数,2,40,5,1
+--track@jit:破片の不揃い,0,100,70,0.1
+--track@speed:飛ぶ速さ,0,4000,800,0.1
+--track@spin:回転,0,2000,500,0.1
+--track@grav:重力,-4000,4000,1200,0.1
+--track@depth:手前に飛ぶ,0,3000,600,0.1
+--track@fade:消えるまで(秒),0.05,5,0.7,0.01
+--track@cx:割れる中心X,-2000,2000,0,0.1
+--track@cy:割れる中心Y,-2000,2000,0,0.1
+--track@pre:割れる直前の震え(px),0,40,5,0.1
+
+local t = obj.time
+local W, H = obj.w, obj.h
+if W <= 0 or H <= 0 then return end
+
+-- 割れる前：直前0.25秒だけ小刻みに震える
+if t < t0 then
+    local k = 1 - math.min((t0 - t) / 0.25, 1)
+    if pre > 0 and k > 0 then
+        obj.ox = obj.ox + obj.rand(-100, 100, 81, obj.frame) / 100 * pre * k
+        obj.oy = obj.oy + obj.rand(-100, 100, 82, obj.frame) / 100 * pre * k
+    end
+    return
+end
+
+local dt = t - t0
+
+-- 格子の頂点（内側だけ不揃いにずらす）
+local gx, gy = {}, {}
+for j = 0, rows do
+    for i = 0, cols do
+        local x = W * i / cols
+        local y = H * j / rows
+        if i > 0 and i < cols then x = x + obj.rand(-50, 50, 83, j * 97 + i) / 100 * W / cols * jit / 100 end
+        if j > 0 and j < rows then y = y + obj.rand(-50, 50, 84, j * 97 + i) / 100 * H / rows * jit / 100 end
+        gx[j * (cols + 1) + i] = x
+        gy[j * (cols + 1) + i] = y
+    end
+end
+
+-- 消える早さで4組に分けて描く（組ごとに不透明度が違う）
+local groups = { {}, {}, {}, {} }
+local fadeMul = { 0.55, 0.75, 0.9, 1.1 }
+
+local function addTri(id, ax, ay, bx, by, cx2, cy2)
+    -- 破片の中心と、飛ぶ向き
+    local mx, my = (ax + bx + cx2) / 3, (ay + by + cy2) / 3
+    local dx, dy = (mx - W / 2) - cx, (my - H / 2) - cy
+    local dl = math.sqrt(dx * dx + dy * dy) + 1
+    local r1 = obj.rand(50, 150, 85, id) / 100
+    local vx = dx / dl * speed * r1 + obj.rand(-100, 100, 86, id) / 100 * speed * 0.25
+    local vy = dy / dl * speed * r1 + obj.rand(-100, 100, 87, id) / 100 * speed * 0.25
+    local vz = -obj.rand(0, 100, 88, id) / 100 * depth
+    local ang = math.rad(obj.rand(-100, 100, 89, id) / 100 * spin * dt)
+    local ox = vx * dt
+    local oy = vy * dt + grav * dt * dt / 2
+    local oz = vz * dt
+    local cs, sn = math.cos(ang), math.sin(ang)
+    local g = groups[obj.rand(1, 4, 90, id)]
+    local function v(px, py)
+        local rx, ry = px - mx, py - my
+        local qx = cs * rx - sn * ry + mx - W / 2 + ox
+        local qy = sn * rx + cs * ry + my - H / 2 + oy
+        table.insert(g, { qx, qy, oz, px / W, py / H })
+    end
+    v(ax, ay); v(bx, by); v(cx2, cy2)
+end
+
+local id = 0
+for j = 0, rows - 1 do
+    for i = 0, cols - 1 do
+        local a = j * (cols + 1) + i
+        local b = a + 1
+        local c = a + cols + 2
+        local d = a + cols + 1
+        if (i + j) % 2 == 0 then
+            addTri(id, gx[a], gy[a], gx[b], gy[b], gx[c], gy[c])
+            addTri(id + 1, gx[a], gy[a], gx[c], gy[c], gx[d], gy[d])
+        else
+            addTri(id, gx[a], gy[a], gx[b], gy[b], gx[d], gy[d])
+            addTri(id + 1, gx[b], gy[b], gx[c], gy[c], gx[d], gy[d])
+        end
+        id = id + 2
+    end
+end
+
+for k = 1, 4 do
+    local al = 1 - dt / (fade * fadeMul[k])
+    if al > 0 and #groups[k] > 0 then
+        obj.drawpoly(groups[k], 3, math.min(al, 1))
+    end
+end
+obj.setoption("draw_state", true)

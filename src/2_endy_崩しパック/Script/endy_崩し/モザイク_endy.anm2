@@ -1,0 +1,64 @@
+--label:endy\崩し
+--filter
+--information:モザイク / ピクセル化 (endy) v0.1
+--track@size:サイズ(px),1,500,24,1
+--select@pos:タイミング,常にかける=3,先頭から減衰=0,末尾へ増加=1,中央ピーク=2
+--track@len:長さ(秒),0.01,5,0.5,0.01
+--track@jit:ずれ揺れ(px),0,200,0,0.1
+--track@jspeed:揺れ速度,0,60,12,0.1
+--hide@len:pos==2
+--hide@len:pos==3
+--[[pixelshader@psmain:
+cbuffer constant0 : register(b0) {
+    float w;       // 画像の幅・高さ（ピクセル）
+    float h;
+    float bs;      // ブロックの大きさ（ピクセル）
+    float offx;    // 格子のずれ（ピクセル）
+    float offy;
+};
+Texture2D    tex0 : register(t0);
+SamplerState smp0 : register(s0);
+float4 psmain(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target {
+    float2 size = float2(w, h);
+    float2 off  = float2(offx, offy) + size * 0.5;            // 画面中央を格子の基準にする
+    float2 p    = uv * size;
+    float2 cell = floor((p - off) / bs) * bs + off + bs * 0.5; // ブロックの中心
+    return tex0.Sample(smp0, cell / size);
+}
+]]
+
+-- 時間による強さの変化(0〜1)
+--   常にかける / 先頭から減衰 / 末尾へ増加 / 中央ピーク
+local function envelope(p, length)
+    local t, total = obj.time, obj.totaltime
+    if p == 3 then
+        return 1
+    elseif p == 0 then
+        if t >= length then return 0 end
+        local k = 1 - t / length
+        return k * k
+    elseif p == 1 then
+        local r = total - t
+        if r >= length then return 0 end
+        local k = 1 - r / length
+        return k * k
+    else
+        local half = total / 2
+        if half <= 0 then return 1 end
+        local k = 1 - math.abs(t - half) / half
+        if k < 0 then k = 0 end
+        return k * k
+    end
+end
+
+local e  = envelope(pos, len)
+local bs = 1 + (size - 1) * e
+if bs > 1.01 then
+    local ox, oy = 0, 0
+    if jit > 0 then
+        local i = math.floor(obj.time * jspeed)
+        ox = obj.rand(-1000, 1000, 1, i) / 1000 * jit
+        oy = obj.rand(-1000, 1000, 2, i) / 1000 * jit
+    end
+    obj.pixelshader("psmain", "object", "object", { obj.w, obj.h, bs, ox, oy }, "copy", "clamp")
+end

@@ -1,0 +1,236 @@
+@ペイントワイプ_endy
+--information:ペイントワイプ (endy) v0.1 ※筆で塗りつぶすように次の場面へ
+--color@col:筆の色,0xe0142c
+--track@ang:向き(度),0,360,20,0.1
+--track@rough:筆の荒さ,0,100,60,0.1
+--track@band:筆の太さ,0,100,35,0.1
+--check@two:2本目の筆,1
+--[[pixelshader@pspaint:
+cbuffer constant0 : register(b0) {
+    float w;
+    float h;
+    float r;        // 進み具合 0〜1
+    float ca;
+    float sa;
+    float rough;
+    float band;
+    float two;
+    float cr; float cg; float cb;
+};
+Texture2D    tex0 : register(t0);   // 前の場面
+Texture2D    tex1 : register(t1);   // 次の場面
+SamplerState smp0 : register(s0);
+float hash(float2 p) {
+    float3 p3 = frac(float3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return frac((p3.x + p3.y) * p3.z);
+}
+float vnoise(float2 p) {
+    float2 i = floor(p);
+    float2 f = frac(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return lerp(lerp(hash(i), hash(i + float2(1, 0)), f.x), lerp(hash(i + float2(0, 1)), hash(i + float2(1, 1)), f.x), f.y);
+}
+float fbm(float2 p) {
+    float v = 0.0, a = 0.5;
+    [unroll] for (int k = 0; k < 4; k++) { v += vnoise(p) * a; p = p * 2.03 + 17.1; a *= 0.5; }
+    return v;
+}
+float4 pspaint(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target {
+    float2 p  = (uv - 0.5) * float2(w, h);
+    float2 d  = float2(ca, sa);
+    float2 nn = float2(-sa, ca);
+    float  Ld = abs(w * d.x) + abs(h * d.y);
+    float  x  = dot(p, d) / Ld;                       // 進む方向の座標 -0.5〜0.5
+    float  y  = dot(p, nn);
+    // 筆跡：進む方向に沿ってかすれる縁
+    float  n  = fbm(float2(y / 60.0, x * 3.0)) - 0.5;
+    float  n2 = fbm(float2(y / 9.0, x * 40.0)) - 0.5;
+    float  e  = x + n * rough * 0.35 + n2 * rough * 0.06;
+    float  bw = 0.03 + band * 0.25;
+    float  b  = lerp(-0.75 - bw, 0.75 + bw, r);
+    float4 A  = tex0.Sample(smp0, uv);
+    float4 B  = tex1.Sample(smp0, uv);
+    float4 c  = (e < b - bw) ? B : A;
+    float4 brush = float4(cr, cg, cb, 1.0);
+    if (abs(e - b + bw * 0.5) < bw * 0.5) c = brush;
+    if (two > 0.5) {
+        float b2 = b - bw * 1.6;
+        if (abs(e - b2) < bw * 0.18 && e > b2 - bw) c = lerp(c, float4(1, 1, 1, 1), 0.85);
+    }
+    return c;
+}
+]]
+local r = obj.getvalue("scenechange")
+local a = math.rad(ang)
+obj.pixelshader("pspaint", "object", { "object", "framebuffer" }, {
+    obj.w, obj.h, r, math.cos(a), math.sin(a), rough / 100, band / 100, two,
+    math.floor(col / 65536) % 256 / 255, math.floor(col / 256) % 256 / 255, col % 256 / 255,
+}, "copy", "clamp")
+obj.draw()
+
+@破片ワイプ_endy
+--information:破片ワイプ (endy) v0.1 ※ガラスが割れるように破片ごとに次の場面へ
+--track@cells:破片の数,4,200,30,1
+--track@spread:切り替わりのばらつき,0,100,70,0.1
+--track@flash:破片の光,0,100,60,0.1
+--track@line:割れ目の線,0,10,2,0.1
+--[[pixelshader@psshard:
+cbuffer constant0 : register(b0) {
+    float w;
+    float h;
+    float r;
+    float cells;
+    float spread;
+    float flash;
+    float lw;
+};
+Texture2D    tex0 : register(t0);
+Texture2D    tex1 : register(t1);
+SamplerState smp0 : register(s0);
+float2 hash2(float2 p) {
+    float3 p3 = frac(float3(p.xyx) * float3(0.1031, 0.1030, 0.0973));
+    p3 += dot(p3, p3.yzx + 33.33);
+    return frac((p3.xx + p3.yz) * p3.zy);
+}
+float4 psshard(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target {
+    float  sz = sqrt(w * h / max(cells, 1.0));
+    float2 p  = uv * float2(w, h) / sz;
+    float2 ip = floor(p);
+    float  d1 = 9.0, d2 = 9.0;
+    float2 best = float2(0, 0);
+    [unroll] for (int j = -1; j <= 1; j++) {
+        [unroll] for (int i = -1; i <= 1; i++) {
+            float2 g  = ip + float2(i, j);
+            float2 o  = g + hash2(g);
+            float  dd = length(p - o);
+            if (dd < d1) { d2 = d1; d1 = dd; best = g; }
+            else if (dd < d2) { d2 = dd; }
+        }
+    }
+    float  tc   = hash2(best + 7.0).x * spread;        // この破片が切り替わる時刻
+    float  sw   = 1.0 - spread;                        // 切り替わりにかかる時間
+    float  k    = saturate((r - tc) / max(sw, 0.05));
+    float4 A    = tex0.Sample(smp0, uv);
+    float4 B    = tex1.Sample(smp0, uv);
+    float4 c    = (k >= 0.5) ? B : A;
+    float  glow = (1.0 - abs(k - 0.5) * 2.0) * flash;
+    c.rgb = min(c.rgb + glow * c.a, 1.0);
+    float edge = step(d2 - d1, lw * 0.02) * step(0.02, r) * step(r, 0.98);
+    c = lerp(c, float4(1, 1, 1, 1), edge);
+    return c;
+}
+]]
+local r = obj.getvalue("scenechange")
+obj.pixelshader("psshard", "object", { "object", "framebuffer" }, {
+    obj.w, obj.h, r, cells, spread / 100 * 0.8, flash / 100, line,
+}, "copy", "clamp")
+obj.draw()
+
+@グリッチ切替_endy
+--information:グリッチ切替 (endy) v0.1 ※帯ごとにずれながら次の場面へ
+--track@bands:帯の数,2,120,24,1
+--track@amount:ずれの強さ,0,100,60,0.1
+--track@rgb:色ずれ(px),0,100,20,0.1
+--[[pixelshader@psglitch:
+cbuffer constant0 : register(b0) {
+    float w;
+    float h;
+    float r;
+    float bands;
+    float amount;
+    float rgb;
+    float seed;
+};
+Texture2D    tex0 : register(t0);
+Texture2D    tex1 : register(t1);
+SamplerState smp0 : register(s0);
+float hash(float2 p) {
+    float3 p3 = frac(float3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return frac((p3.x + p3.y) * p3.z);
+}
+float4 pick(float2 u, bool after) {
+    return after ? tex1.Sample(smp0, u) : tex0.Sample(smp0, u);
+}
+float4 psglitch(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target {
+    float  b     = floor(uv.y * bands);
+    float  tc    = hash(float2(b, 3.0)) * 0.6 + 0.2;          // この帯が切り替わる時刻
+    bool   after = r >= tc;
+    float  near  = saturate(1.0 - abs(r - tc) * 6.0);           // 切り替わる瞬間ほど強く
+    float  mid   = 1.0 - abs(r - 0.5) * 2.0;
+    float  act   = max(near, mid * step(0.6, hash(float2(b, seed))));
+    float  sh    = (hash(float2(b, seed + 5.0)) * 2.0 - 1.0) * 0.25 * amount * act;
+    float2 u     = uv + float2(sh, 0);
+    float2 off   = float2(rgb * act / w, 0);
+    float4 c     = pick(u, after);
+    c.r = pick(u + off, after).r;
+    c.b = pick(u - off, after).b;
+    return c;
+}
+]]
+local r = obj.getvalue("scenechange")
+obj.pixelshader("psglitch", "object", { "object", "framebuffer" }, {
+    obj.w, obj.h, r, bands, amount / 100, rgb, math.floor(obj.time * 30) % 61,
+}, "copy", "clamp")
+obj.draw()
+
+@ズーム切替_endy
+--information:ズーム切替 (endy) v0.1 ※前の場面に突っ込み、次の場面が飛び出してくる
+--track@zoom:ズームの強さ,0,100,60,0.1
+--track@blur:ブラー,0,100,60,0.1
+--track@flash:中央のフラッシュ,0,100,40,0.1
+--[[pixelshader@pszoom:
+cbuffer constant0 : register(b0) {
+    float r;
+    float zoom;
+    float blur;
+    float flash;
+};
+Texture2D    tex0 : register(t0);
+Texture2D    tex1 : register(t1);
+SamplerState smp0 : register(s0);
+float4 pszoom(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target {
+    bool   after = r >= 0.5;
+    float  k     = after ? (1.0 - r) * 2.0 : r * 2.0;          // 0→1→0
+    float  e     = k * k;
+    float  sc    = 1.0 + e * zoom * 3.0;
+    float4 acc   = float4(0, 0, 0, 0);
+    [unroll] for (int i = 0; i < 12; i++) {
+        float  s2 = sc * (1.0 + blur * e * 0.25 * i / 11.0);
+        float2 u  = (uv - 0.5) / s2 + 0.5;
+        acc += after ? tex1.Sample(smp0, u) : tex0.Sample(smp0, u);
+    }
+    float4 c = acc / 12.0;
+    c.rgb = min(c.rgb + flash * e * e * c.a, 1.0);
+    return c;
+}
+]]
+local r = obj.getvalue("scenechange")
+obj.pixelshader("pszoom", "object", { "object", "framebuffer" }, { r, zoom / 100, blur / 100, flash / 100 }, "copy", "clamp")
+obj.draw()
+
+@反転フラッシュ切替_endy
+--information:反転フラッシュ切替 (endy) v0.1 ※切り替わる瞬間だけ色が反転して光る
+--track@len:反転する長さ(%),0,100,30,0.1
+--track@flash:フラッシュ,0,100,50,0.1
+--[[pixelshader@psinv:
+cbuffer constant0 : register(b0) {
+    float r;
+    float len;
+    float flash;
+};
+Texture2D    tex0 : register(t0);
+Texture2D    tex1 : register(t1);
+SamplerState smp0 : register(s0);
+float4 psinv(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target {
+    float4 c = (r >= 0.5) ? tex1.Sample(smp0, uv) : tex0.Sample(smp0, uv);
+    float  d = abs(r - 0.5) * 2.0;
+    if (d < len) c.rgb = c.a - c.rgb;
+    c.rgb = min(c.rgb + flash * saturate(1.0 - d * 3.0) * c.a, 1.0);
+    return c;
+}
+]]
+local r = obj.getvalue("scenechange")
+obj.pixelshader("psinv", "object", { "object", "framebuffer" }, { r, len / 100, flash / 100 }, "copy", "clamp")
+obj.draw()

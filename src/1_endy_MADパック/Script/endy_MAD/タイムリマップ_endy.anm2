@@ -1,0 +1,83 @@
+--label:endy\動き・時間
+--information:タイムリマップ (endy) v0.1 ※動画ファイル専用。拍に合わせて再生の速さや位置を変える（ベロシティ・ジャンプカット等）。本体のすぐ下に置く。音声は変わらないので動画の音は切っておく
+--select@mode:動き,ベロシティ(速→遅)=0,ベロシティ(遅→速)=1,ジャンプカット=2,スタッター(繰り返し)=3,行ったり来たり=4,止めて→早送り=5
+--select@timing:区切り,拍ごと(BPM)=0,秒ごと=1
+--track@per:区切りの拍数,0.25,8,1,0.01
+--track@sec:区切りの秒数,0.05,10,0.5,0.01
+--track@bpm:BPM(グリッド未設定時),40,300,120,0.01
+--track@speed:平均の速さ(%),10,1000,150,0.1
+--track@curve:緩急の強さ,0,100,70,0.1
+--select@jump:ジャンプ先,ランダム=0,順番に先へ=1
+--track@step:順番の飛ばし(秒),0,60,2,0.01
+--track@rep:繰り返す長さ(コマ),1,30,3,1
+--track@hold:止める割合(%),0,90,50,0.1
+--hide@per:timing==1
+--hide@bpm:timing==1
+--hide@sec:timing==0
+--hide@curve:mode>1
+--hide@jump:mode~=2
+--hide@step:mode~=2
+--hide@rep:mode~=3
+--hide@hold:mode~=5
+
+local file = obj.getvalue("動画ファイル", "ファイル")
+if not file or file == "" then return end
+
+-- 区切りの長さ（秒）と、今が何番目の区切りのどこか
+local L
+local tt
+if timing == 0 then
+    local tempo, _, offset = obj.getinfo("bpm")
+    if not tempo or tempo <= 0 then tempo, offset = bpm, 0 end
+    offset = offset or 0
+    L = 60 / tempo * per
+    local tScene = (obj.frame_s + obj.frame) / obj.framerate
+    local tStart = obj.frame_s / obj.framerate
+    local sb = math.floor((tStart - offset) / L + 0.5)      -- 置いた位置に一番近い区切りから数える
+    tt = (tScene - offset) - sb * L
+    if tt < 0 then tt = obj.time end
+else
+    L = sec
+    tt = obj.time
+end
+local n  = math.floor(tt / L)
+local ph = tt / L - n
+local spd = speed / 100
+
+-- 元の動画の情報
+local start = tonumber(obj.getvalue("動画ファイル", "再生位置", 0)) or 0
+local frames, rate, scale = obj.load("movie.info", file)
+local dur = 0
+if frames and rate and scale and rate > 0 then dur = frames * scale / rate end
+
+local pos
+local seg = L * spd                       -- 1区切りで進む元動画の秒数
+if mode == 0 or mode == 1 then
+    local p = 1 + curve / 100 * 4
+    local f
+    if mode == 0 then f = 1 - (1 - ph) ^ p else f = ph ^ p end
+    pos = start + n * seg + f * seg
+elseif mode == 2 then
+    local s0
+    if jump == 0 and dur > seg then
+        s0 = start + obj.rand(0, 10000, 71, n) / 10000 * math.max(dur - start - seg, 0)
+    else
+        s0 = start + n * step
+    end
+    pos = s0 + ph * seg
+elseif mode == 3 then
+    local loopLen = rep / obj.framerate
+    pos = start + n * seg + ((ph * L) % loopLen) * spd
+elseif mode == 4 then
+    local base = start + n * seg * 0.5
+    if n % 2 == 0 then pos = base + ph * seg else pos = base + (1 - ph) * seg end
+else
+    local hr = hold / 100
+    local s0 = start + n * seg
+    if ph < hr then pos = s0 else pos = s0 + (ph - hr) / (1 - hr) * seg end
+end
+
+if dur > 0 then
+    pos = pos % dur
+end
+obj.load("movie", file, math.max(pos, 0))

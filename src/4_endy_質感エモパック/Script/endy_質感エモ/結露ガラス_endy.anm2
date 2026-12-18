@@ -1,0 +1,141 @@
+--label:endy\画風・質感
+--filter
+--information:結露ガラス (endy) v0.3 ※曇ったガラスと水滴越しに見ているような映像。「拭いた進み」を中間点で0→100にすると拭き取られて、そこだけくっきり見える。拭き方：1本の線（始点→終点）／ジグザグで全体（上から往復して全部拭く）／全体が晴れる
+--track@fog:曇り具合,0,100,75,0.1
+--track@blur:ぼかし(px),0,60,18,0.1
+--track@drops:水滴の量,0,100,50,0.1
+--track@dsize:水滴の大きさ,2,80,14,0.1
+--select@wmode:拭き方,1本の線=0,ジグザグで全体=1,全体が晴れる=2
+--track@sx:拭く始点X,-3000,3000,-500,0.1
+--track@sy:拭く始点Y,-3000,3000,0,0.1
+--track@ex:拭く終点X,-3000,3000,500,0.1
+--track@ey:拭く終点Y,-3000,3000,0,0.1
+--track@wid:拭く太さ(px),0,2000,260,0.1
+--track@prog:拭いた進み(%),0,100,0,0.1
+--track@edge:拭き跡の水,0,100,50,0.1
+--hide@sx:wmode~=0
+--hide@sy:wmode~=0
+--hide@ex:wmode~=0
+--hide@ey:wmode~=0
+--hide@wid:wmode==2
+--[[pixelshader@psmain:
+cbuffer constant0 : register(b0) {
+    float w;
+    float h;
+    float fog;
+    float blur;
+    float drops;
+    float dsize;
+    float edge;
+    float clearAll;   // 全体が晴れる時の進み 0〜1（それ以外は0）
+};
+Texture2D    tex0 : register(t0);
+Texture2D    tex1 : register(t1);   // 拭いた跡（白＝拭いた所）
+SamplerState smp0 : register(s0);
+float2 hash2(float2 p) {
+    float3 p3 = frac(float3(p.xyx) * float3(0.1031, 0.1030, 0.0973));
+    p3 += dot(p3, p3.yzx + 33.33);
+    return frac((p3.xx + p3.yz) * p3.zy);
+}
+float4 psmain(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target {
+    float2 p = uv * float2(w, h);
+    // 拭いた跡（Lua で描いた白い筆あと）
+    float  m     = tex1.Sample(smp0, uv).a;
+    float  wiped = smoothstep(0.3, 0.7, m);
+    float  rr0   = 1.0 - abs(m - 0.5) * 2.0;
+    float  rim   = (m > 0.02) ? rr0 * rr0 * edge : 0.0;
+    // 水滴：格子ごとに1粒、ある確率で置く
+    float2 cell = floor(p / dsize);
+    float2 refr = float2(0, 0);
+    float  dropMask = 0.0;
+    [unroll] for (int j = -1; j <= 1; j++) {
+        [unroll] for (int i = -1; i <= 1; i++) {
+            float2 g  = cell + float2(i, j);
+            float2 rn = hash2(g);
+            if (rn.x < drops) {
+                float2 c  = (g + hash2(g + 3.0)) * dsize;
+                float  r  = dsize * (0.25 + rn.y * 0.45);
+                float2 d  = (p - c) / r;
+                float  l2 = dot(d, d);
+                if (l2 < 1.0) {
+                    refr += d * sqrt(1.0 - l2) * r * 0.6;       // 水滴の中は逆さに屈折
+                    dropMask = max(dropMask, 1.0 - l2);
+                }
+            }
+        }
+    }
+    float clear = max(wiped, smoothstep(0.0, 1.0, clearAll));
+    // くもり（ぼかし）
+    float4 sharp = tex0.Sample(smp0, uv - refr * (1.0 - clear) / float2(w, h));
+    float4 acc = sharp;
+    [unroll] for (int k = 0; k < 16; k++) {
+        float an = k * 0.3926991;
+        float rr = (k % 2 == 0) ? 1.0 : 0.5;
+        acc += tex0.Sample(smp0, uv + float2(cos(an), sin(an)) * blur * rr / float2(w, h));
+    }
+    acc /= 17.0;
+    float fogK = fog * (1.0 - clear) * (1.0 - dropMask * 0.8);
+    float4 c = lerp(sharp, acc, fogK);
+    c.rgb = lerp(c.rgb, c.rgb * 0.85 + 0.15 * c.a, fogK * 0.6);      // 白く曇る
+    c.rgb = min(c.rgb + (rim + dropMask * 0.08 * (1.0 - clear)) * 0.35 * c.a, c.a);
+    return c;
+}
+]]
+local W, H = obj.w, obj.h
+if W <= 0 or H <= 0 then return end
+local k = prog / 100
+obj.copybuffer("cache:endy_glass_v", "object")
+
+-- 拭いた跡を、丸い筆を並べて白く描く（左上が 0,0）
+local pts = {}
+local function line(x0, y0, x1, y1)
+    local L = math.sqrt((x1 - x0) ^ 2 + (y1 - y0) ^ 2)
+    local step = math.max(wid * 0.18, 3)
+    local n = math.max(1, math.ceil(L / step))
+    for i = 0, n do
+        local t = i / n
+        table.insert(pts, { x0 + (x1 - x0) * t, y0 + (y1 - y0) * t })
+    end
+end
+if k > 0 and wid > 0 and wmode ~= 2 then
+    if wmode == 0 then
+        local ax, ay = sx + W / 2, sy + H / 2
+        line(ax, ay, ax + (ex - sx) * k, ay + (ey - sy) * k)
+    else
+        -- 上の段から、左右に往復して全体を拭く
+        local rows = math.max(1, math.min(30, math.ceil(H / math.max(wid * 0.85, 1))))
+        local mg = wid * 0.3
+        local rowLen = math.max(W - mg * 2, 1)
+        local stepH = H / rows
+        local rem = k * (rowLen * rows + stepH * (rows - 1))
+        for r = 0, rows - 1 do
+            if rem <= 0 then break end
+            local y = (r + 0.5) * stepH
+            local x0 = (r % 2 == 0) and mg or (W - mg)
+            local dir = (r % 2 == 0) and 1 or -1
+            local seg = math.min(rem, rowLen)
+            line(x0, y, x0 + dir * seg, y)
+            rem = rem - rowLen
+            if rem > 0 and r < rows - 1 then
+                local x1 = x0 + dir * rowLen
+                local d2 = math.min(rem, stepH)
+                line(x1, y, x1, y + d2)
+                rem = rem - stepH
+            end
+        end
+    end
+end
+obj.setoption("drawtarget", "tempbuffer", W, H)
+if #pts > 0 then
+    obj.load("figure", "円", 0xffffff, math.max(math.floor(wid), 2))
+    for _, q in ipairs(pts) do obj.draw(q[1] - W / 2, q[2] - H / 2) end
+end
+obj.load("tempbuffer")
+if #pts > 0 then obj.effect("ぼかし", "範囲", math.max(wid * 0.08, 2), "サイズ固定", 1) end
+obj.copybuffer("cache:endy_glass_m", "object")
+obj.copybuffer("object", "cache:endy_glass_v")
+
+local all = (wmode == 2) and k or 0
+obj.pixelshader("psmain", "object", { "object", "cache:endy_glass_m" }, {
+    W, H, fog / 100, blur, drops / 100, dsize, edge / 100, all,
+}, "copy", "clamp")

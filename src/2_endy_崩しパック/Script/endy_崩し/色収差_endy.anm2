@@ -1,0 +1,45 @@
+--label:endy\光・色
+--filter
+--information:色収差 / RGBずらし (endy) v0.5
+--track@shift:ずらし量,0,200,8,0.1
+--track@angle:分離方向,0,360,0,1
+--track@jitter:揺れ量,0,200,0,0.1
+--track@jspeed:揺れ速度,0,60,12,0.1
+--select@rmode:向きの変化,角度どおり=0,縦=3,ランダム(縦横)=1,ランダム(全方向)=2
+--[[pixelshader@psmain:
+cbuffer constant0 : register(b0) {
+    float offU;   // R/Bをずらす量（UV単位・横）
+    float offV;   // R/Bをずらす量（UV単位・縦）
+};
+Texture2D    tex0 : register(t0);
+SamplerState smp0 : register(s0);
+float4 psmain(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target {
+    float2 o  = float2(offU, offV);
+    float4 cr = tex0.Sample(smp0, uv + o);   // R は +方向
+    float4 cg = tex0.Sample(smp0, uv);       // G は中心
+    float4 cb = tex0.Sample(smp0, uv - o);   // B は -方向
+    float  a  = max(cr.a, max(cg.a, cb.a));  // 縁に色フリンジを出す
+    return float4(cr.r, cg.g, cb.b, a);
+}
+]]
+local t = obj.time
+
+-- obj.rand は決定的乱数（同フレームなら常に同値＝再レンダリングでブレない）
+local step  = math.floor(t * jspeed)
+local jit   = obj.rand(-1000, 1000, 0, step) / 1000 * jitter
+local total = shift + jit
+local a = angle
+if rmode == 1 then
+    a = obj.rand(0, 3, 21, step) * 90
+elseif rmode == 2 then
+    a = obj.rand(0, 3599, 21, step) / 10
+elseif rmode == 3 then
+    a = 90
+end
+local rad   = a * math.pi / 180
+
+-- ピクセル量をUV(0〜1)量に変換して渡す
+local offU  = math.cos(rad) * total / obj.w
+local offV  = math.sin(rad) * total / obj.h
+
+obj.pixelshader("psmain", "object", "object", { offU, offV }, "copy", "clamp")

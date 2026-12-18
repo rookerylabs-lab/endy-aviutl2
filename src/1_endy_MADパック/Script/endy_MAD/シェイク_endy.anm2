@@ -1,0 +1,75 @@
+--label:endy\動き・時間
+--filter
+--information:シェイク (endy) v0.1
+--track@amp:振幅(px),0,500,20,0.1
+--track@rot:回転(度),0,45,0,0.1
+--track@speed:速度(回/秒),1,60,20,0.1
+--track@decay:減衰(秒),0,10,0,0.01,なし
+--select@smooth:動き,カクカク=0,なめらか=1
+--check@hide:端を隠す,1
+--[[pixelshader@psmain:
+cbuffer constant0 : register(b0) {
+    float w;      // 画像の幅・高さ（ピクセル）
+    float h;
+    float dx;     // ずらす量（ピクセル）
+    float dy;
+    float ang;    // 回転（ラジアン）
+    float zoom;   // 端を隠すための拡大率
+};
+Texture2D    tex0 : register(t0);
+SamplerState smp0 : register(s0);
+float4 psmain(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target {
+    float2 size = float2(w, h);
+    // 出力の各点が、元画像のどこから来るかを逆算する
+    float2 p = (uv - 0.5) * size - float2(dx, dy);
+    float  s = sin(-ang);
+    float  c = cos(-ang);
+    p = float2(p.x * c - p.y * s, p.x * s + p.y * c) / zoom;
+    return tex0.Sample(smp0, p / size + 0.5);
+}
+]]
+
+local t = obj.time
+local A = amp
+local R = rot * math.pi / 180
+
+-- 減衰: 置いた瞬間が最大で、指定秒数かけて揺れが収まる
+if decay > 0 then
+    local k = 1 - t / decay
+    if k < 0 then k = 0 end
+    A = A * k
+    R = R * k
+end
+
+if A > 0 or R > 0 then
+    local f = t * speed
+    local i = math.floor(f)
+
+    -- obj.rand は同じフレームなら常に同じ値（書き出しでもプレビューと一致）
+    local function rr(seed, n)
+        return obj.rand(-1000, 1000, seed, n) / 1000
+    end
+    local function wave(seed)
+        if smooth == 1 then
+            local u = f - i
+            u = u * u * (3 - 2 * u)
+            return rr(seed, i) * (1 - u) + rr(seed, i + 1) * u
+        end
+        return rr(seed, i)
+    end
+
+    local dx = wave(1) * A
+    local dy = wave(2) * A
+    local a  = wave(3) * R
+
+    -- 端を隠す: 揺れても画面の外側が見えないように少し拡大する
+    local zoom = 1
+    local sampler = "clip"
+    if hide == 1 then
+        local w, h = obj.w, obj.h
+        zoom = math.cos(R) + math.sin(R) * math.max(w / h, h / w) + 2 * A / math.min(w, h)
+        sampler = "clamp"
+    end
+
+    obj.pixelshader("psmain", "object", "object", { obj.w, obj.h, dx, dy, a, zoom }, "copy", sampler)
+end

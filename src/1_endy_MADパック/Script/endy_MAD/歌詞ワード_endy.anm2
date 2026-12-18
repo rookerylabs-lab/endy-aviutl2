@@ -1,0 +1,205 @@
+--label:endy\文字
+--information:歌詞ワード (endy) v0.2 ※歌詞を「/」で区切ると、拍ごとに1語ずつ画面いっぱいに出す（//で2拍）。図形に付ける。動画に付けて「映像を文字で抜く」もできる
+--text@lyr:歌詞（/で区切る・//で2拍）,I/DONT/THINK/YOU//KNOW/WHAT/YOU/WANT
+--select@timing:切り替え,拍ごと(BPM)=0,秒ごと=1
+--track@per:1語の拍数,0.25,8,1,0.01
+--track@sec:1語の秒数,0.03,5,0.3,0.01
+--track@bpm:BPM(グリッド未設定時),40,300,120,0.01
+--hide@per:timing==1
+--hide@bpm:timing==1
+--hide@sec:timing==0
+--font@font:フォント,Impact
+--track@fill:横の埋め方(%),10,150,88,0.1
+--track@maxh:高さの上限(%),5,100,55,0.1
+--track@tall:縦伸ばし(%),50,250,115,0.1
+--select@mode:表示,文字を表示=0,映像を文字で抜く=1
+--color@c1:色1,0xffffff
+--color@c2:色2,0xffd419
+--select@cmode:色の使い方,色1だけ=0,交互=1,ランダム=2
+--check@outl:縁だけの語を混ぜる,1
+--check@spread:字間ばらしの語を混ぜる,1
+--select@entry:出方,パッ=0,ドン=1,ズーム=2,スライド=3,ランダム=4
+--track@jit:位置のブレ(px),0,300,30,0.1
+--track@shake:揺れ(px),0,60,4,0.1
+--check@upper:英字を大文字に,1
+--check@loop:最後まで行ったら繰り返す,0
+--hide@c1:mode==1
+--hide@c2:mode==1
+--hide@cmode:mode==1
+--[[pixelshader@psoutline:
+cbuffer constant0 : register(b0) {
+    float w;
+    float h;
+    float r;       // 縁の太さ（px）
+};
+Texture2D    tex0 : register(t0);
+SamplerState smp0 : register(s0);
+float4 psoutline(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target {
+    float4 c = tex0.Sample(smp0, uv);
+    if (c.a <= 0.0) return c;
+    float m = 1.0;
+    [unroll] for (int i = 0; i < 12; i++) {
+        float an = i * 0.5235988;
+        m = min(m, tex0.Sample(smp0, uv + float2(cos(an) * r / w, sin(an) * r / h)).a);
+    }
+    return c * (1.0 - m);
+}
+]]
+--[[pixelshader@psmask:
+cbuffer constant0 : register(b0) {
+    float W;
+    float H;
+    float tw;       // 文字の大きさ（映像上のpx）
+    float th;
+    float tx;
+    float ty;
+    float outl;     // 1=縁だけ
+    float orad;     // 縁の太さ（文字画像のpx）
+    float srcw;     // 文字画像の元のサイズ
+    float srch;
+};
+Texture2D    tex0 : register(t0);
+Texture2D    tex1 : register(t1);
+SamplerState smp0 : register(s0);
+float textA(float2 tu) {
+    float inside = (tu.x >= 0.0 && tu.x <= 1.0 && tu.y >= 0.0 && tu.y <= 1.0) ? 1.0 : 0.0;
+    return tex1.Sample(smp0, saturate(tu)).a * inside;
+}
+float4 psmask(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target {
+    float4 v  = tex0.Sample(smp0, uv);
+    float2 p  = uv * float2(W, H) - (float2(W, H) * 0.5 + float2(tx, ty)) + float2(tw, th) * 0.5;
+    float2 tu = p / float2(tw, th);
+    float  a  = textA(tu);
+    if (outl > 0.5 && a > 0.0) {
+        float m = 1.0;
+        [unroll] for (int i = 0; i < 12; i++) {
+            float an = i * 0.5235988;
+            m = min(m, textA(tu + float2(cos(an) * orad / srcw, sin(an) * orad / srch)));
+        }
+        a *= 1.0 - m;
+    }
+    return v * a;
+}
+]]
+
+-- ---------------------------------------------------------------- 歌詞を語に分ける
+local words = {}
+local src = string.gsub(lyr or "", "\r?\n", "/")
+for tok in string.gmatch(src .. "/", "([^/]*)/") do
+    tok = string.gsub(tok, "^%s+", "")
+    tok = string.gsub(tok, "%s+$", "")
+    if tok == "" then
+        if #words > 0 then words[#words].len = words[#words].len + 1 end
+    else
+        if upper == 1 then tok = string.upper(tok) end
+        table.insert(words, { w = tok, len = 1 })
+    end
+end
+if #words == 0 then
+    obj.alpha = 0
+    return
+end
+local total = 0
+for _, wd in ipairs(words) do
+    wd.start = total
+    total = total + wd.len
+end
+
+-- ---------------------------------------------------------------- 今どの語か
+local u, unitSec
+if timing == 0 then
+    local tempo, _, offset = obj.getinfo("bpm")
+    if not tempo or tempo <= 0 then tempo, offset = bpm, 0 end
+    offset = offset or 0
+    local spb = 60 / tempo
+    unitSec = spb * per
+    local tScene = (obj.frame_s + obj.frame) / obj.framerate
+    local tStart = obj.frame_s / obj.framerate
+    -- 置いた位置に一番近い拍から数える（少しずれて置いても拍に合う）
+    local sb = math.floor((tStart - offset) / unitSec + 0.5)
+    u = (tScene - offset) / unitSec - sb
+else
+    unitSec = sec
+    u = obj.time / sec
+end
+if u < 0 then
+    obj.alpha = 0
+    return
+end
+if loop == 1 then
+    u = u % total
+elseif u >= total then
+    u = total - 0.0001
+end
+local idx = 1
+for i, wd in ipairs(words) do
+    if u >= wd.start then idx = i end
+end
+local wd  = words[idx]
+local tIn = (u - wd.start) * unitSec    -- この語が出てからの秒数
+
+-- ---------------------------------------------------------------- 語ごとのスタイル（毎回同じになるよう語番号で決める）
+local r = obj.rand(0, 99, 51, idx)
+local isOutline = (outl == 1 and r < 25)
+local isSpread  = (spread == 1 and r >= 25 and r < 45)
+local col = c1
+if cmode == 1 and idx % 2 == 0 then col = c2 end
+if cmode == 2 and obj.rand(0, 1, 52, idx) == 1 then col = c2 end
+local e = entry
+if e == 4 then e = obj.rand(0, 3, 53, idx) end
+
+local function easeOut(k) return 1 - (1 - k) ^ 3 end
+local k = math.min(tIn / 0.14, 1)
+local scale, sx = 1, 0
+if e == 1 then
+    scale = 1 + 0.6 * (1 - k) ^ 3
+elseif e == 2 then
+    scale = 0.55 + 0.45 * easeOut(k)
+elseif e == 3 then
+    local dir = (obj.rand(0, 1, 54, idx) == 0) and -1 or 1
+    sx = (1 - easeOut(k)) * obj.screen_w * 0.35 * dir
+end
+scale = scale * (1 + 0.05 * math.min(tIn / (unitSec * wd.len), 1))   -- 出ている間ゆっくり寄る
+
+local jx = obj.rand(-1000, 1000, 55, idx) / 1000 * jit
+local jy = obj.rand(-1000, 1000, 56, idx) / 1000 * jit * 0.5
+if shake > 0 then
+    jx = jx + obj.rand(-1000, 1000, 57, obj.frame) / 1000 * shake
+    jy = jy + obj.rand(-1000, 1000, 58, obj.frame) / 1000 * shake
+end
+
+-- ---------------------------------------------------------------- 文字を作る
+local base = 200
+local spacing = isSpread and math.floor(base * 0.6) or 0
+
+if mode == 0 then
+    obj.setfont(font, base, 0, col, col, false, false, spacing)
+    if not obj.load("text", wd.w) or obj.w <= 0 then
+        obj.alpha = 0
+        return
+    end
+    if isOutline then
+        obj.pixelshader("psoutline", "object", "object", { obj.w, obj.h, 5 }, "copy", "clip")
+    end
+    local fit = math.min(obj.screen_w * fill / 100 / obj.w, obj.screen_h * maxh / 100 / (obj.h * tall / 100))
+    obj.zoom = obj.zoom * fit * scale
+    obj.sy = obj.sy * tall / 100
+    obj.ox = obj.ox + jx + sx
+    obj.oy = obj.oy + jy
+else
+    -- 映像を文字で抜く
+    local W, H = obj.w, obj.h
+    obj.copybuffer("cache:endy_lyric_v", "object")
+    obj.setfont(font, base, 0, 0xffffff, 0x000000, false, false, spacing)
+    obj.load("text", wd.w)
+    local tw, th = obj.w, obj.h
+    local ok = (tw > 0 and th > 0 and (tw ~= W or th ~= H))
+    if ok then obj.copybuffer("cache:endy_lyric_t", "object") end
+    obj.copybuffer("object", "cache:endy_lyric_v")
+    if ok then
+        local fit = math.min(W * fill / 100 / tw, H * maxh / 100 / (th * tall / 100)) * scale
+        obj.pixelshader("psmask", "object", { "object", "cache:endy_lyric_t" },
+            { W, H, tw * fit, th * fit * tall / 100, jx + sx, jy, isOutline and 1 or 0, 5, tw, th },
+            "copy", "clamp")
+    end
+end

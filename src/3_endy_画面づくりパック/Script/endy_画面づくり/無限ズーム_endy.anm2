@@ -1,0 +1,63 @@
+--label:endy\画面づくり
+--filter
+--information:無限ズーム (endy) v0.3 ※画面の中に同じ画面が入れ子になり、どこまでも吸い込まれていく（ドロステ効果）
+--track@inner:内側の大きさ(%),15,90,50,0.1
+--select@timing:進み方,一定の速さ=0,拍ごとに1段=1
+--track@speed:速さ(段/秒),-5,5,0.5,0.01
+--track@per:何拍で1段,0.25,8,1,0.01
+--track@rot:1段ごとの回転(度),-180,180,0,0.1
+--track@bw:枠の太さ(px),0,60,0,0.1
+--color@bcol:枠の色,0xffffff
+--track@bpm:BPM(グリッド未設定時),40,300,120,0.01
+--hide@speed:timing==1
+--hide@per:timing==0
+--hide@bpm:timing==0
+local t
+if timing == 0 then
+    t = obj.time * speed
+else
+    local tempo, _, offset = obj.getinfo("bpm")
+    if not tempo or tempo <= 0 then tempo, offset = bpm, 0 end
+    local beats = ((obj.frame_s + obj.frame) / obj.framerate - (offset or 0)) * tempo / 60 / per
+    local n = math.floor(beats)
+    local ph = beats - n
+    t = n + (1 - (1 - math.min(ph / 0.35, 1)) ^ 3)     -- 拍の頭でグッと1段進んで止まる
+end
+t = t - math.floor(t)
+
+-- 同じ映像を、大きい順に入れ子で重ねて描く（シェーダーを使わない版）
+local W, H = obj.w, obj.h
+if W <= 0 or H <= 0 then return end
+local sc = math.max(0.15, math.min(0.9, inner / 100))
+obj.copybuffer("cache:endy_droste", "object")
+obj.setoption("drawtarget", "tempbuffer", W, H)
+local br = math.floor(bcol / 65536) % 256
+local bgc = math.floor(bcol / 256) % 256
+local bb = bcol % 256
+local function rot2(x, y, a)
+    local c, s2 = math.cos(a), math.sin(a)
+    return x * c - y * s2, x * s2 + y * c
+end
+for k = 0, 40 do
+    local z = sc ^ (k - t)               -- k=0 が一番外側（画面より大きい）
+    if z * math.max(W, H) < 2 then break end
+    local ang = rot * (k - t)
+    if bw > 0 and k > 0 then
+        -- 枠：少し大きい四角を先に描く
+        local hw, hh = W * z / 2 + bw, H * z / 2 + bw
+        local a = math.rad(ang)
+        local x0, y0 = rot2(-hw, -hh, a)
+        local x1, y1 = rot2(hw, -hh, a)
+        local x2, y2 = rot2(hw, hh, a)
+        local x3, y3 = rot2(-hw, hh, a)
+        obj.drawpoly({
+            { x0, y0, 0, br / 255, bgc / 255, bb / 255, 1 },
+            { x1, y1, 0, br / 255, bgc / 255, bb / 255, 1 },
+            { x2, y2, 0, br / 255, bgc / 255, bb / 255, 1 },
+            { x3, y3, 0, br / 255, bgc / 255, bb / 255, 1 },
+        })
+    end
+    obj.copybuffer("object", "cache:endy_droste")
+    obj.draw(0, 0, 0, z, 1, 0, 0, ang)
+end
+obj.load("tempbuffer")

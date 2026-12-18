@@ -1,0 +1,70 @@
+--label:endy\ビート・音
+--filter
+--information:音で動く (endy) v0.1 ※鳴っている音を低音・中音・高音に分けて、低音でふくらみ、中音で色ずれ、高音でグリッチ、全体の大きさでフラッシュ。BPMを合わせなくても曲に反応する
+--track@sens:感度,0,400,100,0.1
+--track@bass:低音→ふくらみ,0,100,40,0.1
+--track@mid:中音→色ずれ(px),0,100,12,0.1
+--track@high:高音→グリッチ,0,100,30,0.1
+--track@flash:音量→フラッシュ,0,100,15,0.1
+--track@gate:反応し始める大きさ,0,100,25,0.1
+--[[pixelshader@psmain:
+cbuffer constant0 : register(b0) {
+    float w;
+    float h;
+    float bulge;    // ふくらみ量
+    float rgb;      // 色ずれ px
+    float glitch;   // グリッチ量 0〜1
+    float flash;    // 0〜1
+    float seed;
+};
+Texture2D    tex0 : register(t0);
+SamplerState smp0 : register(s0);
+float hash(float2 p) {
+    float3 p3 = frac(float3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return frac((p3.x + p3.y) * p3.z);
+}
+float4 psmain(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target {
+    // ふくらみ（中心が手前に膨らむ）
+    float2 p  = (uv - 0.5) * float2(w / h, 1.0);
+    float  r2 = dot(p, p);
+    float2 q  = p * (1.0 - bulge * (0.5 - r2) ) / (1.0 + bulge * 0.25);
+    float2 u  = q / float2(w / h, 1.0) + 0.5;
+    // 高音：横の帯がずれる
+    float band = floor(u.y * 48.0);
+    float on   = step(1.0 - glitch * 0.5, hash(float2(band, seed)));
+    u.x += (hash(float2(band, seed + 3.0)) - 0.5) * 0.2 * on * glitch;
+    float2 off = normalize(uv - 0.5 + 0.0001) * rgb / float2(w, h);
+    float4 c;
+    float4 g = tex0.Sample(smp0, u);
+    c.r = tex0.Sample(smp0, u + off).r;
+    c.g = g.g;
+    c.b = tex0.Sample(smp0, u - off).b;
+    c.a = g.a;
+    c.rgb = min(c.rgb + flash * c.a, c.a);
+    return c;
+}
+]]
+
+local N = 32
+local n, rate, sp = obj.getaudio(nil, "audiobuffer", "spectrum", N)
+if not n or n <= 0 or not sp then return end
+-- 帯域ごとの大きさ（0〜1くらいになるよう感度で調整）
+local function bandAvg(a, b)
+    local s, c = 0, 0
+    for i = a, math.min(b, n) do s = s + (sp[i] or 0); c = c + 1 end
+    return (c > 0) and s / c or 0
+end
+local k = sens / 100 / 6000
+local lowV  = bandAvg(1, math.floor(n * 0.12)) * k
+local midV  = bandAvg(math.floor(n * 0.12) + 1, math.floor(n * 0.45)) * k * 1.6
+local highV = bandAvg(math.floor(n * 0.45) + 1, n) * k * 3.0
+local allV  = (lowV + midV + highV) / 3
+local g = gate / 100
+local function shape(v) return math.max(0, math.min((v - g) / (1 - g + 1e-6), 1)) end
+local lo, mi, hi, al = shape(lowV), shape(midV), shape(highV), shape(allV)
+if lo + mi + hi + al <= 0.001 then return end
+obj.pixelshader("psmain", "object", "object", {
+    obj.w, obj.h, lo * bass / 100 * 0.6, mi * mid, hi * high / 100, al * flash / 100 * 0.6,
+    math.floor(obj.time * 30) % 97,
+}, "copy", "clamp")

@@ -1,0 +1,60 @@
+--label:endy\動き・時間
+--filter
+--information:ズームパンチ (endy) v0.1
+--track@zoom:拡大量(%),0,200,30,0.1
+--track@len:長さ(秒),0.01,5,0.25,0.01
+--track@blur:ブラー,0,100,50,0.1
+--track@cx:中心X,-4000,4000,0,0.1
+--track@cy:中心Y,-4000,4000,0,0.1
+--select@pos:タイミング,先頭から減衰=0,末尾へ増加=1,中央ピーク=2
+--hide@len:pos==2
+--[[pixelshader@psmain:
+cbuffer constant0 : register(b0) {
+    float ucx;     // 拡大の中心（UV単位）
+    float ucy;
+    float scale;   // 拡大率（1.0=等倍）
+    float blurk;   // 放射ブラーの伸び
+};
+Texture2D    tex0 : register(t0);
+SamplerState smp0 : register(s0);
+float4 psmain(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target {
+    float2 c   = float2(ucx, ucy);
+    float4 acc = float4(0, 0, 0, 0);
+    // 中心から外へ向かって16回ずらして重ねる＝ズームの勢いのブレ
+    [unroll] for (int i = 0; i < 16; i++) {
+        float k  = i / 15.0;
+        float sc = scale * (1.0 + blurk * k);
+        acc += tex0.Sample(smp0, c + (uv - c) / sc);
+    }
+    return acc / 16.0;
+}
+]]
+
+-- 時間による強さの変化(0〜1)。フラッシュと同じ考え方
+local function envelope(p, length)
+    local t, total = obj.time, obj.totaltime
+    if p == 0 then
+        if t >= length then return 0 end
+        local k = 1 - t / length
+        return k * k
+    elseif p == 1 then
+        local r = total - t
+        if r >= length then return 0 end
+        local k = 1 - r / length
+        return k * k
+    else
+        local half = total / 2
+        if half <= 0 then return 1 end
+        local k = 1 - math.abs(t - half) / half
+        if k < 0 then k = 0 end
+        return k * k
+    end
+end
+
+local e = envelope(pos, len)
+if e > 0 and zoom > 0 then
+    local scale = 1 + zoom / 100 * e
+    local blurk = blur / 100 * 0.15 * e
+    obj.pixelshader("psmain", "object", "object",
+        { 0.5 + cx / obj.w, 0.5 + cy / obj.h, scale, blurk }, "copy", "clamp")
+end

@@ -1,0 +1,116 @@
+--label:endy\文字
+--filter
+--information:インク滲み (endy) v0.3 ※「下に垂れる」でインクが下へ垂れ、「うごめく速さ」で滲みがじわじわ動く。インクが紙の繊維に沿ってじわじわ滲み広がる。文字（白い文字もOK）や線画にかけると、紙に染み込んだ毛羽立ちになる。「インクの決め方」自動：背景が透明な物（テキスト等）は形そのもの、動画などは暗い所をインクにする
+--track@len:滲みの長さ(px),0,80,10,0.1
+--track@fiber:繊維の大きさ,1,100,25,0.1
+--track@amount:強さ,0,100,80,0.1
+--select@inkmode:インクの決め方,自動=0,形そのもの（文字・図形）=1,暗い所=2
+--track@th:インクとみなす暗さ,0,100,55,0.1
+--hide@th:inkmode==1
+--track@seed:繊維の模様,0,999,0,1
+--track@spread:時間で広がる(秒),0,10,0,0.01
+--track@drip:下に垂れる(px),0,600,0,0.1
+--track@wig:うごめく速さ,0,100,0,0.1
+--[[pixelshader@psmain:
+cbuffer constant0 : register(b0) {
+    float w;
+    float h;
+    float len;
+    float fiber;
+    float amount;
+    float th;
+    float seed;
+    float shapeMode;
+    float drip;     // 下に垂れる長さ(px)
+    float tm;       // うごめき（時間で動く量）
+};
+Texture2D    tex0 : register(t0);
+SamplerState smp0 : register(s0);
+float hash(float2 p) {
+    float3 p3 = frac(float3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return frac((p3.x + p3.y) * p3.z);
+}
+float vnoise(float2 p) {
+    float2 i = floor(p), f = frac(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return lerp(lerp(hash(i), hash(i + float2(1, 0)), f.x), lerp(hash(i + float2(0, 1)), hash(i + float2(1, 1)), f.x), f.y);
+}
+float inkOf(float4 s) {
+    if (shapeMode > 0.5) return s.a;          // 形そのものがインク（白い文字でも滲む）
+    // 濃さ＝暗さ（透明な所はインクなし）
+    float3 c = (s.a > 0.0) ? s.rgb / s.a : float3(1, 1, 1);
+    float L = dot(c, float3(0.299, 0.587, 0.114));
+    return saturate((th - L) / max(th, 0.01)) * s.a;
+}
+float4 psmain(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target {
+    float4 o = tex0.Sample(smp0, uv);
+    float2 p = uv * float2(w, h);
+    // 紙の繊維の向き（場所ごとに変わる）
+    float2 drift = float2(tm * 0.7, tm * 0.45);
+    float an = vnoise(p / (fiber * 4.0) + seed * 11.0 + drift) * 6.2831853 * 2.0;
+    float2 d = float2(cos(an), sin(an));
+    float  fl = 0.5 + vnoise(p / fiber + seed * 5.0 - drift * 1.3);      // 繊維ごとの滲みやすさ
+    float  best = inkOf(o);
+    float4 bestC = o;
+    [unroll] for (int i = 1; i <= 12; i++) {
+        float t = i / 12.0;
+        float fall = 1.0 - t;
+        float4 s1 = tex0.Sample(smp0, uv + d * len * fl * t / float2(w, h));
+        float4 s2 = tex0.Sample(smp0, uv - d * len * fl * t / float2(w, h));
+        float k1 = inkOf(s1) * fall, k2 = inkOf(s2) * fall;
+        if (k1 > best) { best = k1; bestC = s1; }
+        if (k2 > best) { best = k2; bestC = s2; }
+    }
+    // 下に垂れる：列ごとに長さを変え、上にあるインクが流れてくる
+    {
+        float col = floor(p.x / 3.0);
+        float hl = hash(float2(col, seed * 7.0 + 1.0));
+        float hl2 = hash(float2(floor(p.x / 11.0), seed * 3.0 + 2.0));
+        float Ld = drip * pow(hl * 0.7 + hl2 * 0.3, 2.5);
+        [unroll] for (int j = 1; j <= 16; j++) {
+            float t = j / 16.0;
+            float4 s3 = tex0.Sample(smp0, uv - float2(0.0, Ld * t / h));
+            float k3 = inkOf(s3) * (1.0 - t * 0.6);
+            if (k3 > best) { best = k3; bestC = s3; }
+        }
+    }
+    // 滲んだインクを、元の色の上に薄く重ねる
+    float add = saturate(best - inkOf(o)) * amount;
+    float3 inkC = (bestC.a > 0.0) ? bestC.rgb / bestC.a : float3(0, 0, 0);
+    float  a = max(o.a, add);
+    float3 base = (o.a > 0.0) ? o.rgb / o.a : inkC;
+    float3 c = lerp(base, inkC, add);
+    return float4(c * a, a);
+}
+]]
+local shape = 0
+if inkmode == 1 then
+    shape = 1
+elseif inkmode == 0 and not obj.getinfo("filter") then
+    -- 自動：四隅やふちが透明なら「形」をインクにする（テキスト・図形・切り抜き素材）
+    local w, h = obj.getpixel()
+    if w and w > 2 and h > 2 then
+        local pts = { {0, 0}, {w - 1, 0}, {0, h - 1}, {w - 1, h - 1},
+                      {math.floor(w / 2), 0}, {math.floor(w / 2), h - 1}, {0, math.floor(h / 2)}, {w - 1, math.floor(h / 2)} }
+        for _, q in ipairs(pts) do
+            local _, a = obj.getpixel(q[1], q[2], "col")
+            if a and a < 0.5 then shape = 1; break end
+        end
+    end
+end
+local L = len
+local D = drip
+if spread > 0 then
+    local g = math.min(obj.time / spread, 1)
+    L = len * g
+    D = drip * g
+end
+if not obj.getinfo("filter") and (L > 0 or D > 0) then
+    local m = math.ceil(L * 1.5) + 2
+    obj.effect("領域拡張", "上", m, "下", m + math.ceil(D), "左", m, "右", m)
+end
+obj.pixelshader("psmain", "object", "object", {
+    obj.w, obj.h, L, fiber, amount / 100, th / 100, seed, shape,
+    D, obj.time * wig / 25,
+}, "copy", "clamp")

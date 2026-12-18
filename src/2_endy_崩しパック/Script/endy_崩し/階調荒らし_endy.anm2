@@ -1,0 +1,38 @@
+--label:endy\光・色
+--filter
+--information:階調荒らし (endy) v0.1 ※色の段階を減らし（ポスタライズ）、コントラストを上げ、決めた明るさの所だけ色を反転させる。情報量が多すぎて圧倒される感じに
+--track@levels:色の段階,2,32,5,1
+--track@contrast:コントラスト,0,300,140,0.1
+--track@icenter:反転する明るさ(中心),0,100,55,0.1
+--track@iwidth:反転する範囲,0,100,20,0.1
+--track@flick:反転のちらつき(回/秒),0,30,0,0.1
+--track@amount:適用度,0,100,100,0.1
+--[[pixelshader@psmain:
+cbuffer constant0 : register(b0) {
+    float levels;
+    float contrast;
+    float ic;
+    float iw;
+    float invOn;
+    float amount;
+};
+Texture2D    tex0 : register(t0);
+SamplerState smp0 : register(s0);
+float4 psmain(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target {
+    float4 o = tex0.Sample(smp0, uv);
+    if (o.a <= 0.0) return o;
+    float3 c = o.rgb / o.a;
+    c = saturate((c - 0.5) * contrast + 0.5);
+    c = floor(c * levels + 0.5) / levels;
+    float L = dot(c, float3(0.299, 0.587, 0.114));
+    if (invOn > 0.5 && abs(L - ic) < iw * 0.5) c = 1.0 - c;
+    c = lerp(o.rgb / o.a, c, amount);
+    return float4(c * o.a, o.a);
+}
+]]
+local inv = 1
+if flick > 0 then inv = (math.floor(obj.time * flick) % 2 == 0) and 1 or 0 end
+if iwidth <= 0 then inv = 0 end
+obj.pixelshader("psmain", "object", "object", {
+    levels, contrast / 100, icenter / 100, iwidth / 100, inv, amount / 100,
+}, "copy", "clamp")

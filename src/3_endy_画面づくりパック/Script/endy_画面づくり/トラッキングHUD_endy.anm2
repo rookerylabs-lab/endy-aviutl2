@@ -1,0 +1,118 @@
+--label:endy\画面づくり
+--information:トラッキングHUD (endy) v0.3 ※小さな図形などにかけて中間点で動かすと、追いかける枠と番号になる。「線でつなぐ相手」に+1と入れると1つ下のレイヤーのHUDと線でつながる
+--track@box:枠の大きさ,4,400,56,0.1
+--track@lw:線の太さ,0.5,10,2,0.1
+--color@col:色,0xffffff
+--select@shape:枠の形,四角=0,角だけ=1,四角＋十字=2,角だけ＋十字=3
+--track@num:番号,0,99999,0,1,自動
+--track@flow:番号の変化(/秒),0,500,0,0.1
+--font@font:フォント,Consolas
+--track@fsize:文字の大きさ,6,200,22,0.1
+--select@npos:番号の位置,右上=0,右下=1,左上=2,下=3
+--track@l1:線でつなぐ相手1（1つ下なら+1）,-20,20,0,1,なし
+--track@l2:線でつなぐ相手2,-20,20,0,1,なし
+--track@l3:線でつなぐ相手3,-20,20,0,1,なし
+--track@jit:ブレ(px),0,30,0,0.1
+--check@hideobj:元の見た目を消す,1
+
+local function rgb(c)
+    return math.floor(c / 65536) % 256 / 255, math.floor(c / 256) % 256 / 255, c % 256 / 255
+end
+local r, g, b = rgb(col)
+local verts = {}
+
+-- 色付きの四角形を1枚追加（表向きになるよう頂点の順番をそろえる）
+local function quad(x0, y0, x1, y1, x2, y2, x3, y3)
+    local area = (x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0)
+    if area < 0 then
+        x1, y1, x3, y3 = x3, y3, x1, y1
+    end
+    table.insert(verts, { x0, y0, 0, r, g, b, 1 })
+    table.insert(verts, { x1, y1, 0, r, g, b, 1 })
+    table.insert(verts, { x2, y2, 0, r, g, b, 1 })
+    table.insert(verts, { x3, y3, 0, r, g, b, 1 })
+end
+
+-- 太さのある線分
+local function seg(ax, ay, bx, by, t)
+    local dx, dy = bx - ax, by - ay
+    local len = math.sqrt(dx * dx + dy * dy)
+    if len < 0.001 then return end
+    local nx, ny = -dy / len * t / 2, dx / len * t / 2
+    quad(ax + nx, ay + ny, bx + nx, by + ny, bx - nx, by - ny, ax - nx, ay - ny)
+end
+
+-- ブレ（フレームごとに少しだけずれる）
+local jx, jy = 0, 0
+if jit > 0 then
+    jx = obj.rand(-1000, 1000, 41, obj.frame) / 1000 * jit
+    jy = obj.rand(-1000, 1000, 42, obj.frame) / 1000 * jit
+end
+
+if hideobj == 0 then
+    obj.draw()
+end
+
+-- 他のレイヤーのオブジェクトへの線
+local function posOf(layer)
+    -- 別レイヤーのオブジェクトの基準座標（無ければ nil）
+    local key = "layer" .. layer
+    if not obj.getvalue(key) then return nil, nil end
+    return tonumber(obj.getvalue(key .. ".x")), tonumber(obj.getvalue(key .. ".y"))
+end
+local myx, myy = obj.x + obj.ox, obj.y + obj.oy
+-- 相手は「自分から何レイヤー下か」で指定（エイリアスでどこに置いても線が切れない）
+for _, rel in ipairs({ l1, l2, l3 }) do
+    local L = obj.layer + rel
+    if rel ~= 0 and L >= 1 then
+        local tx, ty = posOf(L)
+        if tx and ty then
+            seg(jx, jy, tx - myx, ty - myy, math.max(0.5, lw * 0.6))
+        end
+    end
+end
+
+-- 枠
+local s = box / 2
+local x0, y0, x1, y1 = -s + jx, -s + jy, s + jx, s + jy
+if shape == 0 or shape == 2 then
+    seg(x0, y0, x1, y0, lw)
+    seg(x1, y0, x1, y1, lw)
+    seg(x1, y1, x0, y1, lw)
+    seg(x0, y1, x0, y0, lw)
+else
+    local c = box * 0.28
+    seg(x0, y0, x0 + c, y0, lw); seg(x0, y0, x0, y0 + c, lw)
+    seg(x1, y0, x1 - c, y0, lw); seg(x1, y0, x1, y0 + c, lw)
+    seg(x1, y1, x1 - c, y1, lw); seg(x1, y1, x1, y1 - c, lw)
+    seg(x0, y1, x0 + c, y1, lw); seg(x0, y1, x0, y1 - c, lw)
+end
+if shape >= 2 then
+    local c = box * 0.18
+    seg(jx - c, jy, jx + c, jy, lw)
+    seg(jx, jy - c, jx, jy + c, lw)
+end
+if #verts > 0 then
+    obj.drawpoly(verts)
+end
+
+-- 番号
+local n = num
+if n == 0 then
+    n = 1000 + (obj.layer * 733 + 211) % 8999
+end
+n = math.floor(n + flow * obj.time)
+obj.setfont(font, fsize, 0, col, col)
+obj.load("text", tostring(n))
+local tw, th = obj.w, obj.h
+local ox, oy
+if npos == 0 then
+    ox, oy = s + 4 + tw / 2, -s + th / 2
+elseif npos == 1 then
+    ox, oy = s + 4 + tw / 2, s - th / 2
+elseif npos == 2 then
+    ox, oy = -s - 4 - tw / 2, -s + th / 2
+else
+    ox, oy = 0, s + 4 + th / 2
+end
+obj.draw(ox + jx, oy + jy)

@@ -1,0 +1,58 @@
+--label:endy\文字
+--information:文字型抜き (endy) v0.1 ※映像を文字の形にくり抜く（映像入り文字）。動画・画像にかける。フィルタオブジェクトには使えない
+--text@txt:文字,ENDY
+--font@font:フォント,Yu Gothic UI
+--track@size:文字の大きさ,10,1500,420,0.1
+--track@spacing:字間,-100,200,0,0.1
+--check@bold:太字,1
+--track@tx:文字の位置X,-4000,4000,0,0.1
+--track@ty:文字の位置Y,-4000,4000,0,0.1
+--track@tzoom:文字の拡大(%),10,1000,100,0.1
+--select@outside:文字の外,消す=0,暗く残す=1
+--track@dim:外の明るさ,0,100,25,0.1
+--hide@dim:outside==0
+--[[pixelshader@psmain:
+cbuffer constant0 : register(b0) {
+    float W;
+    float H;
+    float tw;      // 文字画像のサイズ（拡大後）
+    float th;
+    float tx;      // 文字の中心のずれ（px）
+    float ty;
+    float outside; // 0=消す 1=暗く残す
+    float dim;     // 0〜1
+};
+Texture2D    tex0 : register(t0);   // 映像
+Texture2D    tex1 : register(t1);   // 文字
+SamplerState smp0 : register(s0);
+float4 psmain(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target {
+    float4 v  = tex0.Sample(smp0, uv);
+    float2 p  = uv * float2(W, H) - (float2(W, H) * 0.5 + float2(tx, ty)) + float2(tw, th) * 0.5;
+    float2 tu = p / float2(tw, th);
+    float  a  = 0.0;
+    if (tu.x >= 0.0 && tu.x <= 1.0 && tu.y >= 0.0 && tu.y <= 1.0) {
+        a = tex1.Sample(smp0, tu).a;
+    }
+    if (outside > 0.5) {
+        float4 d = float4(v.rgb * dim, v.a);
+        return lerp(d, v, a);
+    }
+    return v * a;
+}
+]]
+
+-- 映像を退避 → 文字を画像として作る → 映像に戻して文字の形で抜く
+local W, H = obj.w, obj.h
+obj.copybuffer("cache:endy_typemask_v", "object")
+obj.setfont(font, size, 0, 0xffffff, 0x000000, bold == 1, false, spacing)
+local ok = obj.load("text", txt)
+local tw, th = obj.w, obj.h
+if ok and tw > 0 and th > 0 then
+    obj.copybuffer("cache:endy_typemask_t", "object")
+end
+obj.copybuffer("object", "cache:endy_typemask_v")
+if ok and tw > 0 and th > 0 then
+    local z = tzoom / 100
+    obj.pixelshader("psmain", "object", { "object", "cache:endy_typemask_t" },
+        { W, H, tw * z, th * z, tx, ty, outside, dim / 100 }, "copy", "clamp")
+end

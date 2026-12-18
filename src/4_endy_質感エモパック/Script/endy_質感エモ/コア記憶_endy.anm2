@@ -1,0 +1,108 @@
+--label:endy\画風・質感
+--filter
+--information:コア記憶 (endy) v0.2 ※鮮やかな色や強い輪郭（または指定した丸の中）だけを「記憶の核」として残し、ほかは霧のようにぼやけて色が抜けていく。忘却度を中間点で上げていくと、思い出が薄れていく演出に
+--track@forget:忘却度,0,100,60,0.1
+--select@where:残す所,鮮やかな所=0,丸の中=1
+--track@keep:残す量(%),1,100,20,0.1
+--track@cx:丸の中心X,-2000,2000,0,0.1
+--track@cy:丸の中心Y,-2000,2000,-100,0.1
+--track@cr:丸の大きさ,10,2000,380,0.1
+--hide@keep:where==1
+--hide@cx:where==0
+--hide@cy:where==0
+--hide@cr:where==0
+--track@blur:ぼかし(px),0,60,14,0.1
+--color@fog:霧の色,0xf4f1ea
+--track@fogamt:霧の濃さ,0,100,55,0.1
+--track@soft:境目のやわらかさ,0,100,40,0.1
+--[[pixelshader@psmain:
+cbuffer constant0 : register(b0) {
+    float w;
+    float h;
+    float forget;
+    float keep;
+    float blur;
+    float fr; float fg; float fb;
+    float fogamt;
+    float soft;
+    float where;
+    float cx; float cy; float cr;
+};
+Texture2D    tex0 : register(t0);
+SamplerState smp0 : register(s0);
+float lum(float3 c) { return dot(c, float3(0.299, 0.587, 0.114)); }
+float4 psmain(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target {
+    float4 o = tex0.Sample(smp0, uv);
+    float3 c = (o.a > 0.0) ? o.rgb / o.a : float3(0, 0, 0);
+    // 印象の強さ＝鮮やかさ × まわりとの明るさの差
+    float remain;
+    if (where > 0.5) {
+        // 丸の中を残す（忘却度が上がるほど丸が小さくなる）
+        float2 d = uv * float2(w, h) - float2(cx, cy);
+        float rad = cr * (1.0 - forget * 0.45);
+        float sw = rad * (0.05 + soft * 0.9);
+        remain = 1.0 - smoothstep(rad - sw, rad + sw, length(d));
+    } else {
+        // まわり（約20px）をならした「鮮やかさ」＝印象の強さ。基準(keep)は画面全体から Lua で決める
+        float sal = 0.0;
+        [unroll] for (int j = 0; j < 9; j++) {
+            float an = j * 0.6981317;
+            float2 off = (j == 0) ? float2(0, 0) : float2(cos(an), sin(an)) * 20.0 / float2(w, h);
+            float4 q = tex0.Sample(smp0, uv + off);
+            float3 qc = (q.a > 0.0) ? q.rgb / q.a : float3(0, 0, 0);
+            sal += max(qc.r, max(qc.g, qc.b)) - min(qc.r, min(qc.g, qc.b));
+        }
+        sal /= 9.0;
+        float th = keep;
+        float sw = 0.01 + soft * 0.12;
+        remain = smoothstep(th - sw, th + sw, sal);
+    }
+    float fade = (1.0 - remain) * forget;
+    // ぼかし（円形に12点）
+    float4 acc = o;
+    [unroll] for (int i = 0; i < 12; i++) {
+        float an = i * 0.5235988;
+        float rr = (i % 2 == 0) ? 1.0 : 0.55;
+        acc += tex0.Sample(smp0, uv + float2(cos(an), sin(an)) * blur * fade * rr / float2(w, h));
+    }
+    acc /= 13.0;
+    float3 b = (acc.a > 0.0) ? acc.rgb / acc.a : c;
+    float L = lum(b);
+    b = lerp(b, float3(L, L, L), fade);                               // 色が抜ける
+    b = lerp(b, float3(fr, fg, fb), fade * fogamt);                   // 霧に沈む
+    return float4(b * o.a, o.a);
+}
+]]
+-- 画面全体の鮮やかさを荒く調べて、「上位○%」が残る基準を決める（忘却度が上がるほど減る）
+local th = 1
+if where == 0 then
+    local pw, ph = obj.getpixel()
+    local vals = {}
+    if pw and pw > 0 and ph > 0 then
+        for gy = 0, 23 do
+            for gx = 0, 17 do
+                local x = math.floor((gx + 0.5) * pw / 18)
+                local y = math.floor((gy + 0.5) * ph / 24)
+                local cr8, cg8, cb8, ca = obj.getpixel(x, y, "rgb")
+                if ca and ca > 0 then
+                    local mx = math.max(cr8, cg8, cb8) / 255
+                    local mn = math.min(cr8, cg8, cb8) / 255
+                    vals[#vals + 1] = mx - mn
+                end
+            end
+        end
+    end
+    if #vals > 0 then
+        table.sort(vals)
+        local frac = (keep / 100) * (1 - forget / 100 * 0.75)
+        local i = math.max(1, math.min(#vals, math.floor((1 - frac) * #vals) + 1))
+        th = math.max(vals[i], 0.03)
+    end
+end
+local r = math.floor(fog / 65536) % 256 / 255
+local g = math.floor(fog / 256) % 256 / 255
+local b = fog % 256 / 255
+obj.pixelshader("psmain", "object", "object", {
+    obj.w, obj.h, forget / 100, th, blur, r, g, b, fogamt / 100, soft / 100,
+    where, cx + obj.w / 2, cy + obj.h / 2, cr,
+}, "copy", "clamp")

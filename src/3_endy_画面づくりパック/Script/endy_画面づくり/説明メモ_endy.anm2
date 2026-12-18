@@ -1,0 +1,44 @@
+--label:endy\画面づくり
+--information:説明メモ (endy) v0.2 ※セットの使い方を画面に出すメモ。動画の書き出し中は自動で消えるので、そのまま残しても大丈夫。読んだらレイヤーごと消してもOK。「／」でも改行できる
+--text@memo:説明,ここに説明を書く／「／」で改行できる
+--track@size:文字の大きさ,10,200,36,0.1
+--color@col:文字の色,0xffe14a
+--track@bgal:背景の濃さ,0,100,72,0.1
+--track@pad:余白,0,100,24,0.1
+--check@top:画面の上に固定,1
+
+if obj.getinfo("saving") then
+    obj.alpha = 0
+    return
+end
+
+local s = tostring(memo or "")
+s = s:gsub("／", "\n")
+if s == "" then return end
+
+obj.setfont("Yu Gothic UI", size, 0, col, 0x000000)
+obj.load("text", s)
+local tw, th = obj.w, obj.h
+if tw <= 0 or th <= 0 then return end
+obj.copybuffer("cache:endy_memo_text", "object")
+
+local W = math.ceil(tw + pad * 2)
+local H = math.ceil(th + pad * 2)
+obj.setoption("drawtarget", "tempbuffer", W, H)
+-- 背景（黒の半透明）
+obj.load("figure", "四角形", 0x000000, 16)
+local fw, fh = obj.w, obj.h
+obj.drawpoly(-W / 2, -H / 2, 0, W / 2, -H / 2, 0, W / 2, H / 2, 0, -W / 2, H / 2, 0,
+    0, 0, fw, 0, fw, fh, 0, fh, bgal / 100)
+-- 文字
+obj.copybuffer("object", "cache:endy_memo_text")
+obj.draw(0, 0, 0, 1, 1)
+obj.load("tempbuffer")
+-- 画面からはみ出す時は、画面の幅に収まるまで小さくする
+local fitz = 1
+if W > obj.screen_w - 30 then fitz = (obj.screen_w - 30) / W end
+obj.zoom = obj.zoom * fitz
+if top == 1 or top == true then
+    obj.ox = -obj.x
+    obj.oy = (-obj.screen_h / 2 + H * fitz / 2 + 15) - obj.y
+end

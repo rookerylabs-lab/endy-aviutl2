@@ -1,0 +1,82 @@
+--label:endy\ビート・音
+--filter
+--information:ビートガイド (endy) v0.1 ※編集画面だけに表示・書き出しには写りません
+--select@src:テンポの取得,タイムラインのBPM=0,手動=1
+--track@bpm:BPM,40,300,120,0.01
+--track@beats:拍子,1,16,4,1
+--track@ofs:ずれ(秒),-10,10,0,0.001
+--select@style:表示,枠が光る=0,枠と拍カウンター=1
+--color@col:色,0x00e5ff
+--hide@bpm:src==0
+--hide@beats:src==0
+--hide@ofs:src==0
+--[[pixelshader@psmain:
+cbuffer constant0 : register(b0) {
+    float w;
+    float h;
+    float pulse;    // 拍の頭で1、次の拍に向けて0へ
+    float down;     // 小節の頭なら1
+    float beats;    // 拍子
+    float cur;      // 今が何拍目か（0から）
+    float showDots; // 1=拍カウンターを出す
+    float cr;
+    float cg;
+    float cb;
+};
+Texture2D    tex0 : register(t0);
+SamplerState smp0 : register(s0);
+float4 psmain(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target {
+    float4 c = tex0.Sample(smp0, uv);
+    float2 p = uv * float2(w, h);
+    float  m = min(w, h);
+
+    // 外周の枠：小節の頭は太く強く、それ以外の拍は細く弱く
+    float edge = min(min(p.x, w - p.x), min(p.y, h - p.y));
+    float bw   = m * lerp(0.008, 0.02, down);
+    float a    = step(edge, bw) * pulse * lerp(0.55, 1.0, down);
+
+    // 左上の拍カウンター：拍子の数だけ丸を並べ、今の拍だけ点灯
+    if (showDots > 0.5) {
+        float rad = m * 0.012;
+        float sp  = rad * 3.0;
+        float2 base = float2(m * 0.04, m * 0.04);
+        [loop] for (int i = 0; i < 16; i++) {
+            if (i >= (int)beats) break;
+            float d  = length(p - (base + float2(i * sp, 0)));
+            float on = (abs(i - cur) < 0.5) ? 1.0 : 0.3;
+            a = max(a, saturate(rad - d + 0.5) * on);
+        }
+    }
+
+    float3 lc = float3(cr, cg, cb) * a;
+    return float4(lc + c.rgb * (1.0 - a), a + c.a * (1.0 - a));
+}
+]]
+
+-- 書き出し中は何もしない（＝動画には写らない）
+if not obj.getinfo("saving") then
+    local tempo, nbeat, offset = nil, nil, nil
+    if src == 0 then
+        tempo, nbeat, offset = obj.getinfo("bpm")
+    end
+    if not tempo or tempo <= 0 then
+        tempo, nbeat, offset = bpm, beats, ofs
+    end
+    nbeat = math.max(math.floor(nbeat or 4), 1)
+
+    -- シーン全体の時間で拍を数える（このオブジェクトをどこに置いても拍はずれない）
+    local t  = (obj.frame_s + obj.frame) / obj.framerate
+    local bt = (t - (offset or 0)) * tempo / 60
+    if bt >= 0 then
+        local bi    = math.floor(bt)
+        local ph    = bt - bi
+        local cur   = bi % nbeat
+        local pulse = (1 - ph) ^ 3
+        local r = math.floor(col / 65536) % 256 / 255
+        local g = math.floor(col / 256) % 256 / 255
+        local b = col % 256 / 255
+        obj.pixelshader("psmain", "object", "object", {
+            obj.w, obj.h, pulse, (cur == 0) and 1 or 0, nbeat, cur, style, r, g, b,
+        }, "copy", "clamp")
+    end
+end

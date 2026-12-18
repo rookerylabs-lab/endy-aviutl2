@@ -1,0 +1,52 @@
+--label:endy\崩し
+--filter
+--information:歪み / 波 (endy) v0.1
+--select@dir:方向,横ゆれ=0,縦ゆれ=1,両方=2,波紋=3
+--track@amp:振幅(px),0,200,10,0.1
+--track@wl:波長(px),4,2000,120,0.1
+--track@speed:速度(回/秒),-10,10,1,0.01
+--track@cx:中心X,-4000,4000,0,0.1
+--track@cy:中心Y,-4000,4000,0,0.1
+--hide@cx:dir==0
+--hide@cx:dir==1
+--hide@cx:dir==2
+--hide@cy:dir==0
+--hide@cy:dir==1
+--hide@cy:dir==2
+--[[pixelshader@psmain:
+cbuffer constant0 : register(b0) {
+    float w;
+    float h;
+    float amp;     // 振幅（ピクセル）
+    float wl;      // 波長（ピクセル）
+    float phase;   // 位相（ラジアン）
+    float dir;     // 0=横ゆれ 1=縦ゆれ 2=両方 3=波紋
+    float cx;
+    float cy;
+};
+Texture2D    tex0 : register(t0);
+SamplerState smp0 : register(s0);
+float4 psmain(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target {
+    float2 size = float2(w, h);
+    float2 p    = uv * size;
+    float  k    = 6.2831853 / wl;
+    float2 off  = float2(0, 0);
+    if (dir < 0.5) {
+        off.x = sin(p.y * k + phase) * amp;
+    } else if (dir < 1.5) {
+        off.y = sin(p.x * k + phase) * amp;
+    } else if (dir < 2.5) {
+        off = float2(sin(p.y * k + phase), sin(p.x * k + phase * 1.3)) * amp;
+    } else {
+        float2 d = p - (size * 0.5 + float2(cx, cy));
+        float  r = length(d);
+        if (r > 0.001) off = d / r * sin(r * k - phase) * amp;
+    }
+    return tex0.Sample(smp0, (p + off) / size);
+}
+]]
+
+if amp > 0 then
+    obj.pixelshader("psmain", "object", "object",
+        { obj.w, obj.h, amp, wl, obj.time * speed * 2 * math.pi, dir, cx, cy }, "copy", "mirror")
+end

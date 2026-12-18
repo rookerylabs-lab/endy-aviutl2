@@ -1,0 +1,105 @@
+--label:endy\動き・時間
+--information:コマ送り (endy) v0.4 ※AI切り抜きと使う時は、コマ送りをAI切り抜きより上に置く。動画ファイルは「映像を止める」、テキスト・画像・図形は「動きを止める」。動画では一番上（本体のすぐ下）に置く
+--track@hold:止めるコマ数,1,600,3,1
+--select@rhythm:リズム,一定=0,ランダム=1
+--track@hmax:ランダム時の最大コマ数,1,60,8,1
+--check@stopmove:動き（位置・回転・拡大）も止める,1
+--track@shake:コマ撮り風の揺れ(px),0,50,0,0.1
+--track@rot:コマ撮り風の傾き(度),0,10,0,0.1
+--track@flick:明るさのちらつき,0,100,0,0.1
+--hide@hmax:rhythm==0
+--[[pixelshader@psjit:
+cbuffer constant0 : register(b0) {
+    float ox;      // ずらし（UV）
+    float oy;
+    float ang;     // 傾き（ラジアン）
+    float aspect;  // w / h
+    float bright;  // 明るさの倍率
+    float zoom;    // 端が見えないように少し拡大（設定の最大値から決めるので一定）
+};
+Texture2D    tex0 : register(t0);
+SamplerState smp0 : register(s0);
+float4 psjit(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target {
+    float2 p = uv - 0.5;
+    p.x *= aspect;
+    float cs = cos(ang), sn = sin(ang);
+    p = float2(cs * p.x + sn * p.y, -sn * p.x + cs * p.y) / zoom;
+    p.x /= aspect;
+    float4 c = tex0.Sample(smp0, p + 0.5 - float2(ox, oy));
+    c.rgb = min(c.rgb * bright, c.a);
+    return c;
+}
+]]
+
+local fr = obj.framerate
+local f  = obj.frame
+
+-- 今のコマが属する「止めの区間」の先頭フレームと区間番号
+local segStart, seg
+if rhythm == 0 then
+    local n = math.max(1, math.floor(hold))
+    seg = math.floor(f / n)
+    segStart = seg * n
+else
+    local lo = math.max(1, math.floor(hold))
+    local hi = math.max(lo, math.floor(hmax))
+    seg, segStart = 0, 0
+    while true do
+        local len = obj.rand(lo, hi, 31, seg)
+        if segStart + len > f then break end
+        segStart = segStart + len
+        seg = seg + 1
+    end
+end
+
+local th = segStart / fr     -- 止めておく時刻（オブジェクト基準の秒）
+local tn = obj.time
+
+if f ~= segStart then
+    -- 動画ファイル：区間の先頭の時刻の映像を読み直す
+    local file = obj.getvalue("動画ファイル", "ファイル")
+    if file and file ~= "" then
+        local ph  = tonumber(obj.getvalue("動画ファイル", "再生位置", th)) or 0
+        local pn  = tonumber(obj.getvalue("動画ファイル", "再生位置", tn)) or 0
+        local spd = (tonumber(obj.getvalue("動画ファイル", "再生速度", th)) or 100) / 100
+        local pos
+        if math.abs(ph - pn) < 0.0001 then
+            pos = ph + th * spd          -- 再生位置が固定（開始位置だけ指定）の場合
+        else
+            pos = ph                     -- 再生位置を動かしている（再生範囲など）場合はその値
+        end
+        obj.load("movie", file, pos)
+        -- 下にあるAI切り抜きに「止めているコマ」を伝える（AI切り抜きが読んだら消す）
+        endy_koma_hold = { layer = obj.layer, frame = obj.frame, pos = pos }
+    end
+
+    -- 位置・回転・拡大などの動きも区間の先頭の値で止める
+    if stopmove == 1 then
+        local function d(k)
+            local a, b = obj.getvalue(k, th), obj.getvalue(k, tn)
+            if a and b then return a - b end
+            return 0
+        end
+        obj.ox = obj.ox + d("x")
+        obj.oy = obj.oy + d("y")
+        obj.oz = obj.oz + d("z")
+        obj.rx = obj.rx + d("rx")
+        obj.ry = obj.ry + d("ry")
+        obj.rz = obj.rz + d("rz")
+        local zh, zn = obj.getvalue("zoom", th), obj.getvalue("zoom", tn)
+        if zh and zn and zn ~= 0 then obj.zoom = obj.zoom * zh / zn end
+    end
+end
+
+-- コマ撮り風：区間ごとに少しだけ位置・傾き・明るさが変わる
+if shake > 0 or rot > 0 or flick > 0 then
+    local sx  = obj.rand(-1000, 1000, 32, seg) / 1000 * shake
+    local sy  = obj.rand(-1000, 1000, 33, seg) / 1000 * shake
+    local a   = obj.rand(-1000, 1000, 34, seg) / 1000 * rot
+    local br  = 1 + obj.rand(-1000, 1000, 35, seg) / 1000 * flick / 100 * 0.25
+    local w, h = math.max(obj.w, 1), math.max(obj.h, 1)
+    -- 拡大率は設定の最大値から決める（区間ごとに変えると画面がズームで揺れてしまう）
+    local z = 1 + 2 * shake / math.min(w, h) + math.sin(math.rad(rot)) * math.max(w / h, h / w)
+    obj.pixelshader("psjit", "object", "object",
+        { sx / w, sy / h, math.rad(a), w / h, br, z }, "copy", "clamp")
+end

@@ -1,0 +1,71 @@
+--label:endy\動き・時間
+--information:複製連写 (endy) v0.1 ※同じオブジェクトをずらして何枚も並べる
+--track@num:枚数,1,30,6,1
+--track@dx:ずらしX,-1000,1000,-60,0.1
+--track@dy:ずらしY,-1000,1000,-30,0.1
+--track@fade:奥の薄さ,0,100,50,0.1
+--track@appear:1枚ずつ出る間隔(秒),0,1,0,0.001,同時
+--select@tint:色付け,なし=0,RGBに分ける=1,指定色=2,奥ほど暗く=3
+--color@col:色,0xff2080
+--select@front:並び,本体が手前=0,本体が奥=1
+--hide@col:tint==0
+--hide@col:tint==1
+--hide@col:tint==3
+--[[pixelshader@pstint:
+cbuffer constant0 : register(b0) { float tr; float tg; float tb; float mode; float k; };
+Texture2D    tex0 : register(t0);
+SamplerState smp0 : register(s0);
+float4 pstint(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target {
+    float4 c = tex0.Sample(smp0, uv);
+    if (c.a <= 0.0) return c;
+    float3 col = c.rgb / c.a;
+    if (mode < 2.5) {
+        float lum = dot(col, float3(0.299, 0.587, 0.114));
+        col = float3(tr, tg, tb) * (0.35 + 0.65 * lum);       // 明暗を残して色を付ける
+    } else {
+        col *= 1.0 - 0.75 * k;                                // 奥ほど暗く
+    }
+    return float4(col * c.a, c.a);
+}
+]]
+
+-- この下にあるフィルタ効果を先にかけておく（obj.draw を使うと後のフィルタが動かないため）
+obj.effect()
+
+local n = math.max(math.floor(num), 1)
+local cache = "cache:endy_clone_" .. obj.effect_id
+if tint ~= 0 then
+    obj.copybuffer(cache, "object")
+end
+
+local RGBS = { {1, 0.15, 0.15}, {0.15, 1, 0.2}, {0.2, 0.35, 1} }
+local cr = math.floor(col / 65536) % 256 / 255
+local cg = math.floor(col / 256) % 256 / 255
+local cb = col % 256 / 255
+
+local function drawClone(k)
+    -- k番目の複製（1が本体のすぐ隣、n-1が一番端）
+    if appear > 0 and obj.time < k * appear then return end
+    local a = 1 - fade / 100 * (k / n)
+    if tint ~= 0 then
+        obj.copybuffer("object", cache)
+        local c = (tint == 1) and RGBS[(k - 1) % 3 + 1] or { cr, cg, cb }
+        obj.pixelshader("pstint", "object", "object", { c[1], c[2], c[3], tint, k / n }, "copy", "clip")
+    end
+    obj.draw(dx * k, dy * k, 0, 1, a)
+end
+
+local function drawMain()
+    if tint ~= 0 then
+        obj.copybuffer("object", cache)
+    end
+    obj.draw()
+end
+
+if front == 0 then
+    for k = n - 1, 1, -1 do drawClone(k) end   -- 端から順に描いて、最後に本体を手前へ
+    drawMain()
+else
+    drawMain()                                  -- 本体を先に描いて、複製を手前へ重ねる
+    for k = 1, n - 1 do drawClone(k) end
+end

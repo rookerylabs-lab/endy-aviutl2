@@ -1,0 +1,122 @@
+--label:endy\画面づくり
+--filter
+--information:部分アニメ (endy) v0.2 ※指定した色の部分だけを動かす
+--color@key:動かす色,0x3060a0
+--track@range:色の範囲,0,100,20,0.1
+--track@soft:境界のぼかし,0,100,30,0.1
+--select@motion:動き,ゆらぎ=0,流れ=1,キラキラ=2,明滅=3,波打ち=4
+--track@amount:強さ,0,100,40,0.1
+--track@speed:速度,0,10,1,0.01
+--track@angle:流れの向き(度),0,360,0,0.1
+--check@showmask:選んだ範囲を赤で表示,0
+--hide@angle:motion==0
+--hide@angle:motion==2
+--hide@angle:motion==3
+--[[pixelshader@psmain:
+cbuffer constant0 : register(b0) {
+    float w;
+    float h;
+    float t;        // 時間（秒）×速度
+    float kr; float kg; float kb;   // 動かす色
+    float range;    // 色の範囲 0〜1
+    float soft;     // 境界のぼかし 0〜1
+    float motion;   // 0=ゆらぎ 1=流れ 2=キラキラ 3=明滅 4=波打ち
+    float amount;   // 強さ 0〜1
+    float dx; float dy;             // 流れの向き（単位ベクトル）
+    float showmask;
+};
+Texture2D    tex0 : register(t0);
+SamplerState smp0 : register(s0);
+float hash(float2 p) { return frac(sin(dot(p, float2(127.1, 311.7))) * 43758.5453); }
+
+// RGB → HSV（色合い・鮮やかさ・明るさ）
+float3 toHSV(float3 c) {
+    float mx = max(c.r, max(c.g, c.b));
+    float mn = min(c.r, min(c.g, c.b));
+    float d  = mx - mn;
+    float hh = 0.0;
+    if (d > 0.00001) {
+        if (mx == c.r)      hh = (c.g - c.b) / d;
+        else if (mx == c.g) hh = 2.0 + (c.b - c.r) / d;
+        else                hh = 4.0 + (c.r - c.g) / d;
+        hh = frac(hh / 6.0 + 1.0);
+    }
+    return float3(hh, (mx > 0.0) ? d / mx : 0.0, mx);
+}
+
+// その場所が「動かす色」にどれだけ近いか（1=完全に範囲内 0=範囲外）
+// 暗い色同士はRGBの差だと近く見えてしまうので、色合い・鮮やかさ・明るさで比べる
+float maskAt(float2 uv) {
+    float4 c = tex0.Sample(smp0, uv);
+    if (c.a <= 0.0) return 0.0;
+    float3 p  = toHSV(c.rgb / c.a);
+    float3 k  = toHSV(float3(kr, kg, kb));
+    float  dh = abs(p.x - k.x);
+    dh = min(dh, 1.0 - dh) * 2.0 * min(p.y, k.y) * 1.5;   // 色合いの差（両方鮮やかな時だけ効く）
+    float  ds = p.y - k.y;
+    float  dv = (p.z - k.z) * 0.8;
+    float  d  = sqrt(dh * dh + ds * ds + dv * dv);
+    float  r0 = range * 0.6;
+    return 1.0 - smoothstep(r0, r0 + soft * 0.4 + 0.001, d);
+}
+
+float4 psmain(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target {
+    float4 orig = tex0.Sample(smp0, uv);
+    float  m    = maskAt(uv);
+    if (showmask > 0.5) {
+        return float4(lerp(orig.rgb, float3(1, 0, 0) * orig.a, m * 0.6), orig.a);
+    }
+    if (m <= 0.0) return orig;
+
+    float2 size = float2(w, h);
+    float2 p    = uv * size;
+    float  A    = amount * 12.0;   // ずらす量（ピクセル）
+    float2 off  = float2(0, 0);
+    float4 outc = orig;
+
+    if (motion < 0.5) {            // ゆらぎ：陽炎のようにゆらゆら
+        off = float2(sin(p.y * 0.08 + t * 6.0), cos(p.x * 0.07 + t * 5.0)) * A * 0.5;
+    } else if (motion < 1.5) {     // 流れ：指定方向へ流れていくような歪み
+        float2 dir  = float2(dx, dy);
+        float2 perp = float2(-dy, dx);
+        float  s    = dot(p, dir) * 0.05 - t * 4.0;
+        off = (perp * sin(s) + dir * sin(s * 0.7 + 1.3)) * A * 0.6;
+    } else if (motion < 3.5) {
+        off = float2(0, 0);        // キラキラ・明滅は位置を動かさない
+    } else {                       // 波打ち：大きくうねる
+        off = float2(0, sin(p.x * 0.03 + t * 3.0) * A);
+    }
+
+    if (motion < 1.5 || motion > 3.5) {
+        float2 su = uv + off / size;
+        float4 s  = tex0.Sample(smp0, su);
+        float  m2 = maskAt(su);                   // 範囲の外から色を引っ張ってこない
+        outc = lerp(orig, s, m * m2);
+    } else if (motion < 2.5) {     // キラキラ：範囲内の明るい所に光の粒がまたたく
+        float2 cellId = floor(p / 10.0);
+        float  rnd    = hash(cellId);
+        float  tw     = saturate(sin(t * 6.0 + rnd * 40.0) * 3.0 - 2.0);
+        float2 f      = frac(p / 10.0) - 0.5;
+        float  star   = saturate(1.0 - length(f) * 4.0) * tw * step(0.75, rnd);
+        float  lum    = dot(orig.rgb, float3(0.299, 0.587, 0.114));
+        float  add    = star * m * amount * (0.4 + lum) * 2.0;
+        outc.rgb = min(orig.rgb + add, orig.a);
+    } else {                       // 明滅：範囲だけが呼吸するように明るくなったり暗くなったり
+        // 掛け算だけだと黒い所が変わらないので、明るくなる側は白へ寄せる
+        float sw = sin(t * 6.2831853) * amount * m;
+        if (sw > 0.0) outc.rgb = orig.rgb + (orig.a - orig.rgb) * sw * 0.6;
+        else          outc.rgb = orig.rgb * (1.0 + sw * 0.6);
+    }
+    return outc;
+}
+]]
+
+local function rgb(c)
+    return math.floor(c / 65536) % 256 / 255, math.floor(c / 256) % 256 / 255, c % 256 / 255
+end
+local kr, kg, kb = rgb(key)
+local rad = angle * math.pi / 180
+obj.pixelshader("psmain", "object", "object", {
+    obj.w, obj.h, obj.time * speed, kr, kg, kb, range / 100, soft / 100,
+    motion, amount / 100, math.cos(rad), math.sin(rad), showmask,
+}, "copy", "clamp")

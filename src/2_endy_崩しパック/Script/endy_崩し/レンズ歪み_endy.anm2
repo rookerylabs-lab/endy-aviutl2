@@ -1,0 +1,46 @@
+--label:endy\崩し
+--filter
+--information:レンズ歪み (endy) v0.1 ※画面の真ん中がふくらむ（＋）・へこむ（−）樽型の歪み。拍ごとに鼓動のように脈打たせられる
+--track@amount:歪み,-100,100,30,0.1
+--select@pulse:動き,そのまま=0,拍ごとに脈打つ=1,ゆっくり呼吸=2
+--track@pamt:脈の強さ,0,100,60,0.1
+--track@per:何拍ごと,0.25,8,1,0.01
+--track@breath:呼吸の速さ(回/秒),0.05,5,0.5,0.01
+--track@bpm:BPM(グリッド未設定時),40,300,120,0.01
+--check@fill:端が見えないよう拡大,1
+--hide@pamt:pulse==0
+--hide@per:pulse~=1
+--hide@bpm:pulse~=1
+--hide@breath:pulse~=2
+--[[pixelshader@psmain:
+cbuffer constant0 : register(b0) {
+    float w;
+    float h;
+    float k;        // 歪み
+    float zoom;
+};
+Texture2D    tex0 : register(t0);
+SamplerState smp0 : register(s0);
+float4 psmain(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target {
+    float2 p  = (uv - 0.5) * float2(w / h, 1.0);
+    float  r2 = dot(p, p);
+    float2 q  = p * (1.0 + k * r2) / zoom;      // k>0 で中心がふくらむ
+    return tex0.Sample(smp0, q / float2(w / h, 1.0) + 0.5);
+}
+]]
+local k = amount / 100
+if pulse == 1 then
+    local tempo, _, offset = obj.getinfo("bpm")
+    if not tempo or tempo <= 0 then tempo, offset = bpm, 0 end
+    local beats = ((obj.frame_s + obj.frame) / obj.framerate - (offset or 0)) * tempo / 60 / per
+    local ph = beats - math.floor(beats)
+    k = k * (1 + pamt / 100 * (1 - math.min(ph / 0.3, 1)) ^ 2 * 1.5)
+elseif pulse == 2 then
+    k = k * (1 + pamt / 100 * math.sin(obj.time * breath * 2 * math.pi))
+end
+local zoom = 1
+if fill == 1 and k > 0 then
+    local r2 = 0.25 * ((obj.w / obj.h) ^ 2 + 1)    -- 画面の角
+    zoom = 1 + k * r2
+end
+obj.pixelshader("psmain", "object", "object", { obj.w, obj.h, k, zoom }, "copy", "clamp")

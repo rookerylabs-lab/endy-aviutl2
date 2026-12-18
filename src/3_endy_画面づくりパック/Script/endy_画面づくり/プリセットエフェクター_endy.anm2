@@ -1,0 +1,191 @@
+--label:endy\画面づくり
+--filter
+--information:プリセットエフェクター (endy) v0.1
+--select@preset:プリセット,ビートヒット=0,グリッチ切替=1,インパクト=2
+--track@power:強さ(%),0,200,100,0.1
+--track@len:長さ(秒),0.01,5,0.3,0.01
+--select@pos:タイミング,先頭から減衰=0,末尾へ増加=1,中央ピーク=2
+--color@col:フラッシュ色,0xffffff
+--hide@len:pos==2
+
+--[[pixelshader@ps_shake:
+cbuffer constant0 : register(b0) { float w; float h; float dx; float dy; float ang; float zoom; };
+Texture2D    tex0 : register(t0);
+SamplerState smp0 : register(s0);
+float4 ps_shake(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target {
+    float2 size = float2(w, h);
+    float2 p = (uv - 0.5) * size - float2(dx, dy);
+    float  s = sin(-ang);
+    float  c = cos(-ang);
+    p = float2(p.x * c - p.y * s, p.x * s + p.y * c) / zoom;
+    return tex0.Sample(smp0, p / size + 0.5);
+}
+]]
+
+--[[pixelshader@ps_zoom:
+cbuffer constant0 : register(b0) { float ucx; float ucy; float scale; float blurk; };
+Texture2D    tex0 : register(t0);
+SamplerState smp0 : register(s0);
+float4 ps_zoom(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target {
+    float2 c   = float2(ucx, ucy);
+    float4 acc = float4(0, 0, 0, 0);
+    [unroll] for (int i = 0; i < 16; i++) {
+        float k  = i / 15.0;
+        float sc = scale * (1.0 + blurk * k);
+        acc += tex0.Sample(smp0, c + (uv - c) / sc);
+    }
+    return acc / 16.0;
+}
+]]
+
+--[[pixelshader@ps_glitch:
+cbuffer constant0 : register(b0) { float seed; float amount; float blocks; float rgbU; };
+Texture2D    tex0 : register(t0);
+SamplerState smp0 : register(s0);
+float hash(float2 p) { return frac(sin(dot(p, float2(127.1, 311.7))) * 43758.5453); }
+float4 ps_glitch(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target {
+    float band   = floor(uv.y * blocks);
+    float r      = hash(float2(band, seed));
+    float active = step(1.0 - amount, r);
+    float shift  = (hash(float2(band, seed + 7.0)) * 2.0 - 1.0) * 0.3 * active;
+    float2 sp    = float2(uv.x + shift, uv.y);
+    float  off   = rgbU * active;
+    float4 c;
+    c.r = tex0.Sample(smp0, float2(sp.x + off, sp.y)).r;
+    c.g = tex0.Sample(smp0, sp).g;
+    c.b = tex0.Sample(smp0, float2(sp.x - off, sp.y)).b;
+    c.a = tex0.Sample(smp0, sp).a;
+    float n = hash(float2(floor(uv.x * 256.0), band + seed));
+    c.rgb = lerp(c.rgb, c.rgb * (0.6 + 0.8 * n), active * 0.3);
+    return c;
+}
+]]
+
+--[[pixelshader@ps_chroma:
+cbuffer constant0 : register(b0) { float offU; float offV; };
+Texture2D    tex0 : register(t0);
+SamplerState smp0 : register(s0);
+float4 ps_chroma(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target {
+    float2 o  = float2(offU, offV);
+    float4 cr = tex0.Sample(smp0, uv + o);
+    float4 cg = tex0.Sample(smp0, uv);
+    float4 cb = tex0.Sample(smp0, uv - o);
+    return float4(cr.r, cg.g, cb.b, max(cr.a, max(cg.a, cb.a)));
+}
+]]
+
+--[[pixelshader@ps_flash:
+cbuffer constant0 : register(b0) { float amount; float cr; float cg; float cb; float mode; };
+Texture2D    tex0 : register(t0);
+SamplerState smp0 : register(s0);
+float4 ps_flash(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target {
+    float4 c = tex0.Sample(smp0, uv);
+    float3 f = float3(cr, cg, cb) * c.a;
+    if (mode < 0.5) {
+        c.rgb = lerp(c.rgb, f, amount);
+    } else {
+        c.rgb = min(c.rgb + f * amount, c.a);
+    }
+    return c;
+}
+]]
+
+------------------------------------------------------------
+-- プリセット定義
+-- 新しいプリセットはこの表に1つ足し、先頭の --select に名前を足すだけ。
+-- 数値は「強さ100%・時間変化が最大の瞬間」の値。
+------------------------------------------------------------
+local PRESETS = {
+    [0] = { -- ビートヒット: 拍に合わせてドンと寄る
+        zoom   = { amount = 25, blur = 40 },
+        chroma = { shift = 12, angle = 0 },
+        flash  = { amount = 40, mode = 0 },
+    },
+    [1] = { -- グリッチ切替: カットの瞬間に映像が壊れる
+        glitch = { amount = 60, blocks = 20, rgb = 40, speed = 30 },
+        chroma = { shift = 8, angle = 0, jitter = 8 },
+        flash  = { amount = 20, mode = 1 },
+    },
+    [2] = { -- インパクト: 衝撃で画面が揺れて光る
+        shake = { amp = 30, rot = 3, speed = 30 },
+        zoom  = { amount = 15, blur = 60 },
+        flash = { amount = 65, mode = 0 },
+    },
+}
+
+-- 時間による強さの変化(0〜1)。単体エフェクトと同じ考え方
+local function envelope(p, length)
+    local t, total = obj.time, obj.totaltime
+    if p == 0 then
+        if t >= length then return 0 end
+        local k = 1 - t / length
+        return k * k
+    elseif p == 1 then
+        local r = total - t
+        if r >= length then return 0 end
+        local k = 1 - r / length
+        return k * k
+    else
+        local half = total / 2
+        if half <= 0 then return 1 end
+        local k = 1 - math.abs(t - half) / half
+        if k < 0 then k = 0 end
+        return k * k
+    end
+end
+
+local function rr(seed, n)
+    return obj.rand(-1000, 1000, seed, n) / 1000
+end
+
+local P = PRESETS[preset] or PRESETS[0]
+local e = envelope(pos, len) * power / 100
+
+if e > 0 then
+    local w, h = obj.w, obj.h
+    local step = math.floor(obj.time * 30)
+
+    -- かける順番: 揺れ → ズーム → グリッチ → 色収差 → フラッシュ
+    if P.shake then
+        local s = P.shake
+        local A = s.amp * e
+        local R = s.rot * math.pi / 180 * e
+        local i = math.floor(obj.time * s.speed)
+        local zoom = math.cos(R) + math.sin(R) * math.max(w / h, h / w) + 2 * A / math.min(w, h)
+        obj.pixelshader("ps_shake", "object", "object",
+            { w, h, rr(1, i) * A, rr(2, i) * A, rr(3, i) * R, zoom }, "copy", "clamp")
+    end
+
+    if P.zoom then
+        local z = P.zoom
+        obj.pixelshader("ps_zoom", "object", "object",
+            { 0.5, 0.5, 1 + z.amount / 100 * e, z.blur / 100 * 0.15 * e }, "copy", "clamp")
+    end
+
+    if P.glitch then
+        local g = P.glitch
+        local amount = math.min(g.amount / 100 * e, 1)
+        obj.pixelshader("ps_glitch", "object", "object",
+            { math.floor(obj.time * g.speed), amount, g.blocks, g.rgb * e / w }, "copy", "clamp")
+    end
+
+    if P.chroma then
+        local c = P.chroma
+        local total = c.shift * e
+        if c.jitter then
+            total = total + rr(4, step) * c.jitter * e
+        end
+        local rad = c.angle * math.pi / 180
+        obj.pixelshader("ps_chroma", "object", "object",
+            { math.cos(rad) * total / w, math.sin(rad) * total / h }, "copy", "clamp")
+    end
+
+    if P.flash then
+        local f = P.flash
+        local r = math.floor(col / 65536) % 256 / 255
+        local g = math.floor(col / 256) % 256 / 255
+        local b = col % 256 / 255
+        obj.pixelshader("ps_flash", "object", "object",
+            { math.min(f.amount / 100 * e, 1), r, g, b, f.mode }, "copy", "clamp")
+    end
+end

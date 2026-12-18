@@ -1,0 +1,45 @@
+--label:endy\動き・時間
+--filter
+--information:溜め (endy) v0.1 ※オブジェクトの終わりに向かって、周りから暗く・色が抜け・少し吸い込まれ、最後の数コマだけ細かく震える。サビやドロップの直前に置き、直後に炸裂系を置く
+--track@amount:溜めの強さ,0,100,80,0.1
+--track@curve:カーブ,0.3,5,2,0.01
+--track@vig:周りの暗さ,0,100,70,0.1
+--track@desat:色の抜け,0,100,85,0.1
+--track@push:吸い込み(%),0,30,6,0.1
+--track@jframes:最後の震え(コマ),0,30,4,1
+--track@jamp:震えの大きさ(px),0,30,5,0.1
+--[[pixelshader@psmain:
+cbuffer constant0 : register(b0) {
+    float w;
+    float h;
+    float vig;
+    float desat;
+    float zoom;
+    float ox;
+    float oy;
+};
+Texture2D    tex0 : register(t0);
+SamplerState smp0 : register(s0);
+float4 psmain(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target {
+    float2 u = (uv - 0.5) / zoom + 0.5 - float2(ox / w, oy / h);
+    float4 c = tex0.Sample(smp0, u);
+    float  L = dot(c.rgb, float3(0.299, 0.587, 0.114));
+    c.rgb = lerp(c.rgb, float3(L, L, L), desat);
+    float2 p = (uv - 0.5) * float2(w / h, 1.0);
+    float  v = saturate(1.0 - dot(p, p) * 2.2);
+    c.rgb *= lerp(1.0, v * v, vig);
+    return c;
+}
+]]
+local u = (obj.totaltime > 0) and math.min(obj.time / obj.totaltime, 1) or 0
+local e = (u ^ curve) * amount / 100
+local ox, oy = 0, 0
+local framesLeft = (obj.totaltime - obj.time) * obj.framerate
+if framesLeft <= jframes then
+    ox = obj.rand(-100, 100, 101, obj.frame) / 100 * jamp
+    oy = obj.rand(-100, 100, 102, obj.frame) / 100 * jamp
+end
+local zoom = 1 + push / 100 * e + 2 * (math.abs(ox) + math.abs(oy)) / math.max(math.min(obj.w, obj.h), 1)
+obj.pixelshader("psmain", "object", "object", {
+    obj.w, obj.h, vig / 100 * e, desat / 100 * e, zoom, ox, oy,
+}, "copy", "clamp")

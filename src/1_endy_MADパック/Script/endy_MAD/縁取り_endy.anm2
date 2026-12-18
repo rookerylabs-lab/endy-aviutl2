@@ -1,0 +1,115 @@
+--label:endy\文字
+--information:なめらか縁取り (endy) v0.1 ※2重縁取り対応
+--track@w1:太さ(px),0,200,8,0.1
+--color@col1:色,0x000000
+--track@w2:外側の太さ(px),0,200,0,0.1,なし
+--color@col2:外側の色,0xffffff
+--track@soft:なめらかさ(px),0,20,1,0.1
+--track@opacity:不透明度,0,100,100,0.1
+--[[pixelshader@ps_mask:
+Texture2D    tex0 : register(t0);
+SamplerState smp0 : register(s0);
+float4 ps_mask(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target {
+    float a = tex0.Sample(smp0, uv).a;
+    return float4(a, a, a, a);          // 形だけを白で取り出す
+}
+]]
+--[[pixelshader@ps_dilate:
+cbuffer constant0 : register(b0) { float su; float sv; };
+Texture2D    tex0 : register(t0);
+SamplerState smp0 : register(s0);
+float4 ps_dilate(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target {
+    float m = tex0.Sample(smp0, uv).a;
+    // 周り16方向の一番濃い値を取る＝形を少しだけ太らせる
+    [unroll] for (int i = 0; i < 16; i++) {
+        float a = i * 0.39269908;
+        m = max(m, tex0.Sample(smp0, uv + float2(cos(a) * su, sin(a) * sv)).a);
+    }
+    return float4(m, m, m, m);
+}
+]]
+--[[pixelshader@ps_blur:
+cbuffer constant0 : register(b0) { float su; float sv; };
+Texture2D    tex0 : register(t0);
+SamplerState smp0 : register(s0);
+float4 ps_blur(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target {
+    float m = 0.0;
+    [unroll] for (int i = 0; i < 24; i++) {
+        float r = sqrt((i + 0.5) / 24.0);
+        float a = i * 2.39996323;
+        m += tex0.Sample(smp0, uv + float2(cos(a) * su, sin(a) * sv) * r).a;
+    }
+    m /= 24.0;
+    return float4(m, m, m, m);
+}
+]]
+--[[pixelshader@ps_compose:
+cbuffer constant0 : register(b0) {
+    float c1r; float c1g; float c1b;
+    float c2r; float c2g; float c2b;
+    float op;
+    float hasOuter;
+};
+Texture2D    texM  : register(t0);   // 一番外の形
+Texture2D    texM1 : register(t1);   // 内側の縁の形
+Texture2D    texO  : register(t2);   // 元の画像
+SamplerState smp0  : register(s0);
+float4 ps_compose(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target {
+    float  m2 = (hasOuter > 0.5) ? texM.Sample(smp0, uv).a : 0.0;
+    float  m1 = (hasOuter > 0.5) ? texM1.Sample(smp0, uv).a : texM.Sample(smp0, uv).a;
+    float  a2 = m2 * op;
+    float  a1 = m1 * op;
+    float3 L  = float3(c2r, c2g, c2b) * a2;
+    float  La = a2;
+    L  = float3(c1r, c1g, c1b) * a1 + L * (1.0 - a1);
+    La = a1 + La * (1.0 - a1);
+    float4 o = texO.Sample(smp0, uv);
+    return float4(o.rgb + L * (1.0 - o.a), o.a + La * (1.0 - o.a));   // 縁は元の画像の後ろに
+}
+]]
+
+local R2 = w1 + w2
+if R2 > 0 and opacity > 0 then
+    -- 縁が画像の端で切れないように余白を足す
+    local m = math.ceil(R2 + soft + 2)
+    obj.effect("領域拡張", "上", m, "下", m, "左", m, "右", m)
+
+    local id   = obj.effect_id
+    local orig = "cache:endy_edge_o_" .. id
+    local m1c  = "cache:endy_edge_m1_" .. id
+    obj.copybuffer(orig, "object")
+    obj.pixelshader("ps_mask", "object", "object", {}, "copy", "clip")
+
+    -- 3px以下ずつ何回も太らせる（一気に広げると角がガタつくため）
+    local function dilate(R)
+        if R <= 0 then return end
+        local passes = math.ceil(R / 3)
+        local st = R / passes
+        for _ = 1, passes do
+            obj.pixelshader("ps_dilate", "object", "object", { st / obj.w, st / obj.h }, "copy", "clip")
+        end
+    end
+    local function smooth()
+        if soft > 0 then
+            obj.pixelshader("ps_blur", "object", "object", { soft / obj.w, soft / obj.h }, "copy", "clip")
+        end
+    end
+
+    dilate(w1)
+    smooth()
+    obj.copybuffer(m1c, "object")
+    local hasOuter = 0
+    if w2 > 0 then
+        dilate(w2)
+        smooth()
+        hasOuter = 1
+    end
+
+    local function rgb(c)
+        return math.floor(c / 65536) % 256 / 255, math.floor(c / 256) % 256 / 255, c % 256 / 255
+    end
+    local r1, g1, b1 = rgb(col1)
+    local r2, g2, b2 = rgb(col2)
+    obj.pixelshader("ps_compose", "object", { "object", m1c, orig },
+        { r1, g1, b1, r2, g2, b2, opacity / 100, hasOuter }, "copy", "clip")
+end

@@ -1,0 +1,62 @@
+--label:endy\画面づくり
+--filter
+--information:アナグリフ3D (endy) v0.1 ※赤青メガネで立体に見える映像にする。切り抜いた人物と背景を別レイヤーにして飛び出し量を変えると一番立体になる
+--track@amount:飛び出し量(px),-60,60,12,0.1
+--select@mode:奥行きの決め方,一律（このレイヤー全体）=0,明るい所ほど手前=1,暗い所ほど手前=2,下ほど手前=3,中心ほど手前=4
+--track@base:奥行きの基準,0,100,50,0.1
+--track@mono:色を抑える,0,100,40,0.1
+--check@swap:メガネの左右を入れ替え,0
+--hide@base:mode==0
+--[[pixelshader@psmain:
+cbuffer constant0 : register(b0) {
+    float w;
+    float h;
+    float amount;  // px
+    float mode;
+    float base;    // 0〜1
+    float mono;    // 0〜1
+    float swp;     // 1=左右入れ替え
+};
+Texture2D    tex0 : register(t0);
+SamplerState smp0 : register(s0);
+
+float depthAt(float2 uv) {
+    if (mode < 0.5) return 1.0;
+    if (mode < 2.5) {
+        float4 c = tex0.Sample(smp0, uv);
+        float3 rgb = (c.a > 0.0) ? c.rgb / c.a : float3(0, 0, 0);
+        float L = dot(rgb, float3(0.299, 0.587, 0.114));
+        if (mode > 1.5) L = 1.0 - L;
+        return (L - base) * 2.0;
+    }
+    if (mode < 3.5) return (uv.y - base) * 2.0;
+    return (base - length(uv - 0.5) * 1.4) * 2.0;
+}
+
+float4 eye(float2 uv) {
+    float4 c = tex0.Sample(smp0, uv);
+    float3 rgb = (c.a > 0.0) ? c.rgb / c.a : float3(0, 0, 0);
+    float L = dot(rgb, float3(0.299, 0.587, 0.114));
+    rgb = lerp(rgb, float3(L, L, L), mono);
+    return float4(rgb * c.a, c.a);
+}
+
+float4 psmain(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target {
+    float d  = depthAt(uv);
+    float sx = amount * d * 0.5 / w;
+    float s  = (swp > 0.5) ? -1.0 : 1.0;
+    float4 L = eye(uv + float2(sx, 0) * s);   // 左目（赤）
+    float4 R = eye(uv - float2(sx, 0) * s);   // 右目（シアン）
+    float a  = max(L.a, R.a);
+    return float4(L.r, R.g, R.b, a);
+}
+]]
+
+-- 切り抜き素材などにかけた時、ずらした分がはみ出して切れないように広げる
+if not obj.getinfo("filter") then
+    local m = math.ceil(math.abs(amount)) + 2
+    obj.effect("領域拡張", "左", m, "右", m)
+end
+obj.pixelshader("psmain", "object", "object", {
+    obj.w, obj.h, amount, mode, base / 100, mono / 100, swap,
+}, "copy", "clamp")

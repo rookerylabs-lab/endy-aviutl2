@@ -1,0 +1,207 @@
+--label:endy\光・色
+--filter
+--information:フィルムグラデ (endy) v0.2 ※「配色2」「配色3」を選ぶと、時間や拍に合わせて配色がなめらかに移り変わる。映画のような4色の配色を、映像の明るさに合わせて塗り替える。光のもやで空気感を足す。色相・彩度・明るさで微調整、「色を自分で決める」で4色を自由に変えられる。配色の参考: @guanmo_ai さんのグラデーション集
+--select@pal:配色,ネオンの残光=0,虹色の宵=1,北の夜光=2,チタンの霧=3,氷のすみれ=4,ベルベットの蝕=5,夜明けの舞台=6,京の宵=7,銅の蜃気楼=8,楽屋のばら=9,翠の夜想曲=10,パリの朝=11,雨の東京=12,北欧の冬=13,砂漠の金=14,香港の路地=15,孤独な海=16,西海岸の夕凪=17,ローマの午後=18,銀塩モノクロ=19
+--select@pal2:配色2（移り変わり）,なし=-1,ネオンの残光=0,虹色の宵=1,北の夜光=2,チタンの霧=3,氷のすみれ=4,ベルベットの蝕=5,夜明けの舞台=6,京の宵=7,銅の蜃気楼=8,楽屋のばら=9,翠の夜想曲=10,パリの朝=11,雨の東京=12,北欧の冬=13,砂漠の金=14,香港の路地=15,孤独な海=16,西海岸の夕凪=17,ローマの午後=18,銀塩モノクロ=19
+--select@pal3:配色3（移り変わり）,なし=-1,ネオンの残光=0,虹色の宵=1,北の夜光=2,チタンの霧=3,氷のすみれ=4,ベルベットの蝕=5,夜明けの舞台=6,京の宵=7,銅の蜃気楼=8,楽屋のばら=9,翠の夜想曲=10,パリの朝=11,雨の東京=12,北欧の冬=13,砂漠の金=14,香港の路地=15,孤独な海=16,西海岸の夕凪=17,ローマの午後=18,銀塩モノクロ=19
+--select@cyc:移り変わり方,秒ごと=0,拍ごと=1
+--track@cdur:1つの長さ(秒・拍),0.1,60,4,0.01
+--track@ctr:移り変わる時間(%),0,100,40,0.1
+--track@cbpm:BPM(グリッド未設定時),40,300,120,0.01
+--hide@cyc:pal2==-1
+--hide@cdur:pal2==-1
+--hide@ctr:pal2==-1
+--hide@cbpm:cyc==0
+--track@amount:色の乗り,0,100,85,0.1
+--track@haze:光のもや,0,100,35,0.1
+--track@ang:光の向き,0,360,315,0.1
+--track@spread:もやの広がり,10,200,90,0.1
+--track@drift:もやのゆらぎ,0,100,20,0.1
+--track@hue:色相ずらし,-180,180,0,0.1
+--track@sat:彩度,0,200,100,0.1
+--track@bri:明るさ,-100,100,0,0.1
+--track@con:明暗の強さ,0,200,100,0.1
+--track@grain:フィルムの粒,0,100,12,0.1
+--check@manual:色を自分で決める,0
+--color@uc1:暗い色,0x0c1020
+--color@uc2:深い色,0x3a589c
+--color@uc3:差し色,0xd47b9e
+--color@uc4:明るい色,0xf2edf6
+--[[pixelshader@psgrad:
+cbuffer constant0 : register(b0) {
+    float amount;  float hazeAmt; float srcX;  float srcY;
+    float spreadR; float aspect;  float con;   float grainAmt;
+    float seed;    float pad0;    float pad1;  float pad2;
+    float4 k0; float4 k1; float4 k2; float4 k3;
+};
+Texture2D    tex0 : register(t0);
+SamplerState smp0 : register(s0);
+float hash12(float2 p) {
+    float3 p3 = frac(float3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return frac((p3.x + p3.y) * p3.z);
+}
+float3 palAt(float t) {
+    t = saturate(t);
+    if (t < 0.40) return lerp(k0.rgb, k1.rgb, smoothstep(0.0, 0.40, t));
+    if (t < 0.72) return lerp(k1.rgb, k2.rgb, smoothstep(0.40, 0.72, t));
+    return lerp(k2.rgb, k3.rgb, smoothstep(0.72, 1.0, t));
+}
+float4 psgrad(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target {
+    float4 c = tex0.Sample(smp0, uv);
+    if (c.a <= 0.0) return c;
+    float3 col = c.rgb / c.a;
+    const float3 LW = float3(0.2126, 0.7152, 0.0722);
+    float lum = dot(col, LW);
+    lum = saturate((lum - 0.5) * con + 0.5);
+    float3 mapped = palAt(lum);
+    float3 outc = lerp(col, mapped, amount);
+    // 光のもや：光源から広がるやわらかい光と、反対側の沈み
+    float2 dv = (uv - float2(srcX, srcY)) * float2(aspect, 1.0);
+    float s = saturate(1.0 - length(dv) / spreadR);
+    s = s * s * (3.0 - 2.0 * s);
+    float3 hz = lerp(k1.rgb, k2.rgb, s);
+    hz = lerp(hz, k3.rgb, s * s);
+    float3 scr = 1.0 - (1.0 - outc) * (1.0 - hz * s * hazeAmt);
+    outc = lerp(scr, lerp(scr, k0.rgb, 0.55), (1.0 - s) * hazeAmt * 0.6);
+    // フィルムの粒
+    float n = hash12(pos.xy + seed * 61.7) - 0.5;
+    outc += n * grainAmt * 0.18;
+    outc = saturate(outc);
+    return float4(outc * c.a, c.a);
+}
+]]
+
+------------------------------------------------------------
+-- 配色（暗い→深い→差し色→明るい の順に並べ直して使う）
+------------------------------------------------------------
+local PAL = {
+    [0]  = {0x0C1020, 0x3A589C, 0xD47B9E, 0xF2EDF6},
+    [1]  = {0x0D0614, 0x4F6A7E, 0xC64A9E, 0xD7B7A6},
+    [2]  = {0x060B10, 0x243D78, 0x2B8B84, 0xBBE9F4},
+    [3]  = {0x07080A, 0x3A4654, 0x8E8B86, 0xE6E4DF},
+    [4]  = {0x080912, 0x2A436E, 0x7C6EB8, 0xDDE4F4},
+    [5]  = {0x0A070A, 0x3E254D, 0x9A2E4B, 0xCFA06A},
+    [6]  = {0x08080B, 0x212D52, 0xD6652E, 0xF4D5A6},
+    [7]  = {0x0A0D0E, 0x273852, 0x5B8A85, 0xE8D5B8},
+    [8]  = {0x0B0807, 0x472B24, 0xB5633A, 0xEDD4BA},
+    [9]  = {0x0D080B, 0x493148, 0xB55B72, 0xF0D5D4},
+    [10] = {0x060D0C, 0x18364A, 0x2E7D6B, 0xD4EAE0},
+    [11] = {0x171C24, 0x5E758E, 0xD6A4A8, 0xF8F2EC},
+    [12] = {0x0A1114, 0x1F6E6A, 0xE59654, 0xF4E6D2},
+    [13] = {0x0D171C, 0x335B5E, 0x9CB8C6, 0xEFF4F6},
+    [14] = {0x1A130F, 0x9E5B34, 0xE2AF6F, 0xFAF0DC},
+    [15] = {0x120A0A, 0x265952, 0xB23532, 0xF7DFC2},
+    [16] = {0x07111F, 0x244A73, 0x78B0BE, 0xEAF3F5},
+    [17] = {0x181722, 0x6A587B, 0xE08266, 0xFCE3C4},
+    [18] = {0x1C1612, 0x5E6B47, 0xD97B54, 0xFAF1E1},
+    [19] = {0x0D0E10, 0x545558, 0xBAB8B1, 0xF4F3EE},
+}
+
+local function rgb01(v)
+    return math.floor(v / 65536) % 256 / 255, math.floor(v / 256) % 256 / 255, v % 256 / 255
+end
+local function rgb2hsv(r, g, b)
+    local mx, mn = math.max(r, g, b), math.min(r, g, b)
+    local d = mx - mn
+    local h = 0
+    if d > 0 then
+        if mx == r then h = ((g - b) / d) % 6
+        elseif mx == g then h = (b - r) / d + 2
+        else h = (r - g) / d + 4 end
+        h = h * 60
+    end
+    local s = (mx > 0) and d / mx or 0
+    return h, s, mx
+end
+local function hsv2rgb(h, s, v)
+    h = h % 360
+    local cc = v * s
+    local x = cc * (1 - math.abs((h / 60) % 2 - 1))
+    local m = v - cc
+    local r, g, b
+    if h < 60 then r, g, b = cc, x, 0
+    elseif h < 120 then r, g, b = x, cc, 0
+    elseif h < 180 then r, g, b = 0, cc, x
+    elseif h < 240 then r, g, b = 0, x, cc
+    elseif h < 300 then r, g, b = x, 0, cc
+    else r, g, b = cc, 0, x end
+    return r + m, g + m, b + m
+end
+
+-- 使う配色の並び（配色2・3を選ぶと順番に移り変わる）
+local seq = {}
+if manual == 1 or manual == true then
+    seq[1] = {uc1, uc2, uc3, uc4}
+else
+    seq[1] = PAL[pal] or PAL[0]
+end
+if pal2 and pal2 >= 0 then table.insert(seq, PAL[pal2]) end
+if pal3 and pal3 >= 0 then table.insert(seq, PAL[pal3]) end
+
+local function sorted4(src)
+    local out = {}
+    for i = 1, 4 do
+        local r, g, b = rgb01(src[i] or 0)
+        out[i] = {r, g, b, 0.2126 * r + 0.7152 * g + 0.0722 * b}
+    end
+    table.sort(out, function(a, b) return a[4] < b[4] end)
+    return out
+end
+
+local base4
+if #seq == 1 then
+    base4 = sorted4(seq[1])
+else
+    local u
+    if cyc == 1 then
+        local tempo, _, offset = obj.getinfo("bpm")
+        if not tempo or tempo <= 0 then tempo, offset = cbpm, 0 end
+        u = ((obj.frame_s + obj.frame) / obj.framerate - (offset or 0)) * tempo / 60 / math.max(cdur, 0.01)
+    else
+        u = obj.time / math.max(cdur, 0.01)
+    end
+    local n = #seq
+    local k = math.floor(u)
+    local f = u - k
+    local tr = math.max(ctr / 100, 0.001)
+    local m = math.max(0, math.min(1, (f - (1 - tr)) / tr))
+    m = m * m * (3 - 2 * m)
+    local A = sorted4(seq[(k % n) + 1])
+    local B = sorted4(seq[((k + 1) % n) + 1])
+    base4 = {}
+    for i = 1, 4 do
+        base4[i] = {}
+        for j = 1, 3 do base4[i][j] = A[i][j] + (B[i][j] - A[i][j]) * m end
+    end
+end
+
+local cols = {}
+for i = 1, 4 do
+    local r, g, b = base4[i][1], base4[i][2], base4[i][3]
+    local h, s, v = rgb2hsv(r, g, b)
+    h = h + hue
+    s = math.min(1, s * sat / 100)
+    v = math.max(0, math.min(1, v + bri / 200))
+    r, g, b = hsv2rgb(h, s, v)
+    cols[i] = {r, g, b, 0.2126 * r + 0.7152 * g + 0.0722 * b}
+end
+
+if amount > 0 or haze > 0 or grain > 0 then
+    local a = math.rad(ang)
+    local t = obj.time
+    local dr = drift / 100
+    local sx = 0.5 + 0.55 * math.sin(a) + dr * 0.12 * math.sin(t * 0.37)
+    local sy = 0.5 - 0.55 * math.cos(a) + dr * 0.10 * math.cos(t * 0.29)
+    local w, h = obj.w, obj.h
+    local aspect = (h > 0) and w / h or 1
+    local k = {}
+    for i = 1, 4 do k[#k + 1] = cols[i][1]; k[#k + 1] = cols[i][2]; k[#k + 1] = cols[i][3]; k[#k + 1] = 1 end
+    local cb = {
+        amount / 100, haze / 100, sx, sy,
+        (spread / 100) * (1 + dr * 0.08 * math.sin(t * 0.53)), aspect, con / 100, grain / 100,
+        obj.frame % 997, 0, 0, 0,
+    }
+    for i = 1, 16 do cb[#cb + 1] = k[i] end
+    obj.pixelshader("psgrad", "object", "object", cb, "copy", "clamp")
+end

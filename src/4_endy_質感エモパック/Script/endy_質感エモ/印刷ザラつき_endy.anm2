@@ -1,0 +1,117 @@
+--label:endy\画風・質感
+--filter
+--information:印刷ザラつき (endy) v0.1 ※刷りムラ・粒・版ずれ・インクしぶきで、紙に印刷したような質感にする
+--track@speck:ザラつき,0,100,35,0.1
+--track@size:粒の大きさ(px),1,12,2,0.1
+--track@clump:ムラの大きさ,0,100,50,0.1
+--track@misreg:版ずれ(px),0,30,0,0.1
+--track@splat:インクしぶき,0,100,0,0.1
+--color@scol:しぶきの色,0xe8781e
+--color@paper:紙の色,0xf2ede4
+--track@tint:紙の色をのせる,0,100,30,0.1
+--track@speed:粒の動き(回/秒),0,30,8,0.1
+--[[pixelshader@psmain:
+cbuffer constant0 : register(b0) {
+    float w;
+    float h;
+    float speck;   // 0〜1
+    float gsize;   // 粒の大きさ px
+    float clump;   // 0〜1
+    float misreg;  // px
+    float splat;   // 0〜1
+    float sr; float sg; float sb;
+    float pr; float pg; float pb;
+    float tint;    // 0〜1
+    float seed;
+};
+Texture2D    tex0 : register(t0);
+SamplerState smp0 : register(s0);
+
+float hash(float2 p) {
+    float3 p3 = frac(float3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return frac((p3.x + p3.y) * p3.z);
+}
+float vnoise(float2 p) {
+    float2 i = floor(p);
+    float2 f = frac(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float a = hash(i);
+    float b = hash(i + float2(1, 0));
+    float c = hash(i + float2(0, 1));
+    float d = hash(i + float2(1, 1));
+    return lerp(lerp(a, b, f.x), lerp(c, d, f.x), f.y);
+}
+float fbm(float2 p) {
+    float v = 0.0, a = 0.5;
+    [unroll] for (int k = 0; k < 4; k++) {
+        v += vnoise(p) * a;
+        p = p * 2.07 + 31.7;
+        a *= 0.5;
+    }
+    return v;
+}
+
+float4 psmain(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target {
+    float4 o = tex0.Sample(smp0, uv);
+    if (o.a <= 0.0) return o;
+
+    // 版ずれ：濃い版（暗い部分）だけ少しずらす
+    float2 mo = float2(misreg / w, misreg * 0.6 / h);
+    float4 sh = tex0.Sample(smp0, uv - mo);
+    float3 rgb   = o.rgb / o.a;
+    float3 rgbSh = (sh.a > 0.0) ? sh.rgb / sh.a : rgb;
+    float  L     = dot(rgb, float3(0.299, 0.587, 0.114));
+    float  Lsh   = dot(rgbSh, float3(0.299, 0.587, 0.114));
+    if (misreg > 0.0) {
+        float darkShift = saturate((0.45 - Lsh) * 3.0);
+        float darkHere  = saturate((0.45 - L) * 3.0);
+        rgb = rgb + (rgbSh - rgb) * darkShift * (1.0 - darkHere) * 0.7;   // ずれた濃い版がはみ出す
+        rgb = lerp(rgb, rgb + 0.25, darkHere * (1.0 - darkShift) * 0.6);   // 版が抜けた所は薄くなる
+        L = dot(rgb, float3(0.299, 0.587, 0.114));
+    }
+
+    float2 p   = uv * float2(w, h);
+    float2 so  = float2(seed * 17.3, seed * 5.9);
+    float  fine = hash(floor(p / gsize) + so);
+    float  blot = fbm(p / (40.0 + clump * 260.0) + so * 0.1);
+    float  n    = lerp(fine, blot, 0.2 + clump * 0.4);
+
+    float3 paperC = float3(pr, pg, pb);
+    // 濃い所に白い抜け、明るい所に黒い粒
+    float holes = step(n, speck * 0.55) * smoothstep(0.15, 0.7, 1.0 - L);
+    float dots  = step(1.0 - speck * 0.18, n) * smoothstep(0.35, 0.85, L);
+    float3 col = lerp(rgb, paperC, holes * 0.6);
+    col = lerp(col, col * 0.25, dots * 0.8);
+
+    // 紙の色をのせる（白を紙色に、全体を少し褪せさせる）
+    col = lerp(col, col * paperC, tint);
+
+    // インクしぶき：大きな塊＋細かい飛沫
+    if (splat > 0.0) {
+        float big   = fbm(p / 120.0 + 77.0 + so * 0.02);
+        float small = hash(floor(p / 3.0) + 11.0);
+        float drops = step(0.997 - splat * 0.02, small) * step(0.45, big);
+        float blobs = smoothstep(0.8 - splat * 0.12, 0.82 - splat * 0.12, big) *
+                      step(0.35, fbm(p / 14.0 + 3.0));
+        float sp = saturate(drops + blobs);
+        col = lerp(col, float3(sr, sg, sb), sp);
+    }
+
+    return float4(saturate(col) * o.a, o.a);
+}
+]]
+
+local function rgb(c)
+    return math.floor(c / 65536) % 256 / 255, math.floor(c / 256) % 256 / 255, c % 256 / 255
+end
+local sr, sg, sb = rgb(scol)
+local pr, pg, pb = rgb(paper)
+local seed = 0
+if speed > 0 then
+    seed = math.floor(obj.time * speed) % 89
+end
+obj.pixelshader("psmain", "object", "object", {
+    obj.w, obj.h, speck / 100, size, clump / 100, misreg, splat / 100,
+    sr, sg, sb, pr, pg, pb, tint / 100, seed,
+}, "copy", "clamp")

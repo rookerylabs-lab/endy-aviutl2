@@ -1,0 +1,155 @@
+--label:endy\画風・質感
+--information:フィルム流し (endy) v0.2 ※画像や動画を最大6つ、フィルムのコマにして流す。動画はコマの中で再生される。何も選ばないと、かけたオブジェクト自身の映像が流れる
+--file@f1:画像・動画1
+--file@f2:画像・動画2
+--file@f3:画像・動画3
+--file@f4:画像・動画4
+--file@f5:画像・動画5
+--file@f6:画像・動画6
+--select@dir:向き,縦に流れる=0,横に流れる=1
+--track@speed:速度(px/秒),-3000,3000,240,0.1
+--track@cw:コマの幅,20,3000,420,0.1
+--track@ch:コマの高さ,20,3000,300,0.1
+--track@gap:コマの間隔,0,500,36,0.1
+--track@len:帯の長さ,0,10000,0,1,画面全体
+--color@band:帯の色,0x141414
+--track@border:帯のふち,0,300,46,0.1
+--check@holes:フィルムの穴,1
+--color@hcol:穴の色,0xf0ece4
+--track@shade:コマの暗さ,0,100,0,0.1
+--check@playmov:動画はコマの中で再生,1
+--track@movoff:コマごとの再生のずれ(秒),0,60,1.5,0.01
+--hide@movoff:playmov==0
+
+local function rgb(c)
+    return math.floor(c / 65536) % 256 / 255, math.floor(c / 256) % 256 / 255, c % 256 / 255
+end
+
+local files = {}
+for _, f in ipairs({ f1, f2, f3, f4, f5, f6 }) do
+    if f and f ~= "" then table.insert(files, f) end
+end
+local useSelf = (#files == 0)
+local VIDEO = { mp4 = 1, mov = 1, avi = 1, mkv = 1, webm = 1, m4v = 1, wmv = 1, flv = 1, mpg = 1, mpeg = 1, ts = 1, m2ts = 1 }
+local function isVideo(f)
+    local ext = f:match("%.([%w]+)$")
+    return ext and VIDEO[ext:lower()] == 1
+end
+local durs = {}
+local function loadFrameOf(k, i)
+    local f = files[k]
+    if isVideo(f) then
+        if durs[k] == nil then
+            local n, rate, scale = obj.load("movie.info", f)
+            durs[k] = (n and rate and scale and rate > 0) and n * scale / rate or 0
+        end
+        local t = 0
+        if playmov == 1 or playmov == true then t = obj.time + i * movoff end
+        if durs[k] > 0 then t = t % math.max(durs[k] - 0.05, 0.05) end
+        obj.load("movie", f, math.max(t, 0))
+    else
+        obj.load("image", f)
+    end
+end
+if useSelf then
+    obj.copybuffer("cache:endy_film_self", "object")
+end
+
+-- 流れる方向を a（along）、横方向を c（across）として計算し、最後に x,y に直す
+local vertical = (dir == 0)
+local alongCell = vertical and ch or cw
+local acrossCell = vertical and cw or ch
+local pitch = alongCell + gap
+local L = len
+if L <= 0 then
+    L = (vertical and obj.screen_h or obj.screen_w) * 1.6
+end
+local half = L / 2
+local function xy(a, c)
+    if vertical then return c, a end
+    return a, c
+end
+
+local verts = {}
+local function cquad(a0, c0, a1, c1, r, g, b, al)
+    local x0, y0 = xy(a0, c0)
+    local x1, y1 = xy(a1, c0)
+    local x2, y2 = xy(a1, c1)
+    local x3, y3 = xy(a0, c1)
+    local area = (x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0)
+    if area < 0 then x1, y1, x3, y3 = x3, y3, x1, y1 end
+    table.insert(verts, { x0, y0, 0, r * al, g * al, b * al, al })
+    table.insert(verts, { x1, y1, 0, r * al, g * al, b * al, al })
+    table.insert(verts, { x2, y2, 0, r * al, g * al, b * al, al })
+    table.insert(verts, { x3, y3, 0, r * al, g * al, b * al, al })
+end
+
+-- 帯
+local br, bg, bb = rgb(band)
+local bw = acrossCell / 2 + border
+cquad(-half, -bw, half, bw, br, bg, bb, 1)
+obj.drawpoly(verts)
+verts = {}
+
+-- コマ
+local offset = obj.time * speed
+local first = math.floor((-half - offset) / pitch) - 1
+local last  = math.ceil((half - offset) / pitch) + 1
+for i = first, last do
+    local a = i * pitch + offset
+    if a + alongCell / 2 > -half and a - alongCell / 2 < half then
+        if useSelf then
+            obj.copybuffer("object", "cache:endy_film_self")
+        else
+            local k = ((i % #files) + #files) % #files + 1
+            loadFrameOf(k, i)
+        end
+        local iw, ih = obj.w, obj.h
+        if iw > 0 and ih > 0 then
+            -- コマの比率に合わせて画像の中央を切り出す
+            local cwp, chp = xy(alongCell, acrossCell)
+            cwp, chp = math.abs(cwp), math.abs(chp)
+            local sx, sy = iw, ih
+            if iw / ih > cwp / chp then sx = ih * cwp / chp else sy = iw * chp / cwp end
+            local u0, v0 = (iw - sx) / 2, (ih - sy) / 2
+            local u1, v1 = u0 + sx, v0 + sy
+            -- 帯の端でコマを切る
+            local a0 = math.max(a - alongCell / 2, -half)
+            local a1 = math.min(a + alongCell / 2, half)
+            local t0 = (a0 - (a - alongCell / 2)) / alongCell
+            local t1 = (a1 - (a - alongCell / 2)) / alongCell
+            local c0, c1 = -acrossCell / 2, acrossCell / 2
+            local X0, Y0 = xy(a0, c0)
+            local X2, Y2 = xy(a1, c1)
+            local uu0, vv0, uu1, vv1
+            if vertical then
+                uu0, uu1 = u0, u1
+                vv0, vv1 = v0 + (v1 - v0) * t0, v0 + (v1 - v0) * t1
+            else
+                uu0, uu1 = u0 + (u1 - u0) * t0, u0 + (u1 - u0) * t1
+                vv0, vv1 = v0, v1
+            end
+            local alpha = 1 - shade / 100 * 0.6
+            obj.drawpoly(X0, Y0, 0, X2, Y0, 0, X2, Y2, 0, X0, Y2, 0,
+                uu0, vv0, uu1, vv0, uu1, vv1, uu0, vv1, alpha)
+        end
+    end
+end
+
+-- フィルムの穴
+if holes == 1 and border > 6 then
+    local hr, hg, hb = rgb(hcol)
+    local hs = math.min(border * 0.45, 24)
+    local hp = hs * 2.2
+    local hoff = offset % hp
+    local cpos = acrossCell / 2 + border / 2
+    local n = math.floor(L / hp) + 2
+    for j = -n, n do
+        local a = j * hp + hoff
+        if a - hs / 2 > -half and a + hs / 2 < half then
+            cquad(a - hs / 2, cpos - hs * 0.35, a + hs / 2, cpos + hs * 0.35, hr, hg, hb, 1)
+            cquad(a - hs / 2, -cpos - hs * 0.35, a + hs / 2, -cpos + hs * 0.35, hr, hg, hb, 1)
+        end
+    end
+    if #verts > 0 then obj.drawpoly(verts) end
+end

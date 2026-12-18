@@ -1,0 +1,63 @@
+--label:endy\光・色
+--filter
+--information:方向ブラー (endy) v0.1 ※決めた向きに映像を流す。「光だけ伸ばす」で明るい所だけ尾を引く。カットの終わり・次のカットの頭に置いて、勢いでつなぐ
+--track@len:長さ(px),0,1000,120,0.1
+--track@ang:向き(度),0,360,0,0.1
+--select@pos:タイミング,常にかける=3,先頭から減衰=0,末尾へ増加=1,中央ピーク=2
+--track@tlen:変化の長さ(秒),0.01,5,0.3,0.01
+--check@lightonly:光だけ伸ばす,0
+--track@th:光のしきい値,0,100,60,0.1
+--check@oneway:片側だけに流す,1
+--[[pixelshader@psmain:
+cbuffer constant0 : register(b0) {
+    float w;
+    float h;
+    float len;      // px
+    float ca;
+    float sa;
+    float lightonly;
+    float th;
+    float oneway;
+};
+Texture2D    tex0 : register(t0);
+SamplerState smp0 : register(s0);
+float4 psmain(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target {
+    float4 orig = tex0.Sample(smp0, uv);
+    float2 d = float2(ca, sa) * len / float2(w, h);
+    float4 acc = float4(0, 0, 0, 0);
+    float  wsum = 0.0;
+    [unroll] for (int i = 0; i < 24; i++) {
+        float f  = i / 23.0;
+        float t  = (oneway > 0.5) ? f : f - 0.5;
+        float wt = (oneway > 0.5) ? (1.0 - f * 0.7) : 1.0;
+        float4 s = tex0.Sample(smp0, uv - d * t);
+        if (lightonly > 0.5) {
+            float L = dot(s.rgb, float3(0.299, 0.587, 0.114));
+            s *= saturate((L - th * s.a) * 4.0);
+        }
+        acc += s * wt;
+        wsum += wt;
+    }
+    acc /= wsum;
+    if (lightonly > 0.5) {
+        float4 o = orig;
+        o.rgb = min(o.rgb + acc.rgb * 1.5, max(o.a, acc.a));
+        o.a = max(o.a, acc.a);
+        return o;
+    }
+    return acc;
+}
+]]
+local env = 1
+if pos ~= 3 then
+    local t, T = obj.time, obj.totaltime
+    if pos == 0 then env = 1 - math.min(t / tlen, 1)
+    elseif pos == 1 then env = 1 - math.min((T - t) / tlen, 1)
+    else env = 1 - math.min(math.abs(t - T / 2) / tlen, 1) end
+    env = env * env
+end
+if env <= 0.001 or len <= 0 then return end
+local a = math.rad(ang)
+obj.pixelshader("psmain", "object", "object", {
+    obj.w, obj.h, len * env, math.cos(a), math.sin(a), lightonly, th / 100, oneway,
+}, "copy", "clamp")

@@ -1,0 +1,61 @@
+--label:endy\光・色
+--filter
+--information:色調プリセット (endy) v0.1
+--select@look:ルック,ティール&オレンジ=0,ブリーチバイパス=1,ノスタルジー=2,サイバー=3,モノクロ高コントラスト=4,クールシネマ=5,ビビッド=6
+--track@amount:適用度,0,100,100,0.1
+--[[pixelshader@psmain:
+cbuffer constant0 : register(b0) {
+    float amount;
+    float sat;
+    float contrast;
+    float mono;
+    float liftR;  float liftG;  float liftB;
+    float gainR;  float gainG;  float gainB;
+    float shR;    float shG;    float shB;     // 暗部に足す色
+    float hiR;    float hiG;    float hiB;     // 明部に足す色
+};
+Texture2D    tex0 : register(t0);
+SamplerState smp0 : register(s0);
+float4 psmain(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target {
+    float4 c = tex0.Sample(smp0, uv);
+    if (c.a <= 0.0) return c;
+    float3 col = c.rgb / c.a;                       // 乗算済みアルファを外して色だけで計算
+    const float3 LW = float3(0.2126, 0.7152, 0.0722);
+    float  lum = dot(col, LW);
+    float3 g   = (mono > 0.5) ? float3(lum, lum, lum) : lerp(float3(lum, lum, lum), col, sat);
+    g = (g - 0.5) * contrast + 0.5;                 // コントラスト
+    float3 lift = float3(liftR, liftG, liftB);
+    float3 gain = float3(gainR, gainG, gainB);
+    g = lift + saturate(g) * (gain - lift);          // 黒の持ち上げ・白の色味
+    float l2 = dot(saturate(g), LW);
+    g += float3(shR, shG, shB) * (1.0 - l2) + float3(hiR, hiG, hiB) * l2;  // スプリットトーン
+    g = saturate(g);
+    return float4(lerp(col, g, amount) * c.a, c.a);
+}
+]]
+
+------------------------------------------------------------
+-- ルック定義（数値を変えれば好みの色に調整できる）
+-- sat=彩度 contrast=コントラスト mono=白黒(1)
+-- lift=黒の持ち上げ色 gain=白の色味 sh=暗部の色 hi=明部の色
+------------------------------------------------------------
+local LOOKS = {
+    [0] = { sat = 1.10, contrast = 1.10, lift = {0.00, 0.02, 0.04}, gain = {1.05, 1.00, 0.95}, sh = {-0.04, 0.02, 0.06}, hi = {0.08, 0.03, -0.05} },
+    [1] = { sat = 0.45, contrast = 1.35, lift = {0.00, 0.00, 0.00}, gain = {1.05, 1.05, 1.05}, sh = {0, 0, 0},           hi = {0, 0, 0} },
+    [2] = { sat = 0.80, contrast = 0.90, lift = {0.06, 0.04, 0.02}, gain = {1.00, 0.95, 0.85}, sh = {0.02, 0.01, 0.00},   hi = {0.05, 0.03, 0.00} },
+    [3] = { sat = 1.25, contrast = 1.15, lift = {0.02, 0.00, 0.06}, gain = {0.95, 0.90, 1.10}, sh = {0.05, -0.02, 0.10},  hi = {0.00, 0.06, 0.08} },
+    [4] = { sat = 0.00, contrast = 1.50, lift = {0.00, 0.00, 0.00}, gain = {1.00, 1.00, 1.00}, sh = {0, 0, 0},           hi = {0, 0, 0}, mono = 1 },
+    [5] = { sat = 0.85, contrast = 1.10, lift = {0.00, 0.01, 0.03}, gain = {0.92, 1.00, 1.08}, sh = {0.00, 0.01, 0.03},   hi = {0, 0, 0} },
+    [6] = { sat = 1.50, contrast = 1.15, lift = {0.00, 0.00, 0.00}, gain = {1.00, 1.00, 1.00}, sh = {0, 0, 0},           hi = {0, 0, 0} },
+}
+
+local L = LOOKS[look] or LOOKS[0]
+if amount > 0 then
+    obj.pixelshader("psmain", "object", "object", {
+        amount / 100, L.sat, L.contrast, L.mono or 0,
+        L.lift[1], L.lift[2], L.lift[3],
+        L.gain[1], L.gain[2], L.gain[3],
+        L.sh[1], L.sh[2], L.sh[3],
+        L.hi[1], L.hi[2], L.hi[3],
+    }, "copy", "clamp")
+end

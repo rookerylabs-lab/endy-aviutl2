@@ -1,0 +1,91 @@
+--label:endy\画面づくり
+--filter
+--information:色で切り抜き (endy) v0.1 ※選んだ色や明るさの部分だけを残す（または消す）。背面文字や人物の切り出しに
+--select@mode:基準,色=0,明るい所を残す=1,暗い所を残す=2
+--color@key:残す色,0xd0a080
+--track@range:範囲,0,100,25,0.1
+--track@soft:境界のぼかし,0,100,20,0.1
+--track@choke:縮める(px),0,10,0,0.1
+--check@invert:反転（選んだ部分を消す）,0
+--check@show:確認用（消える所を赤で表示）,0
+--hide@key:mode~=0
+--[[pixelshader@psmain:
+cbuffer constant0 : register(b0) {
+    float w;
+    float h;
+    float mode;
+    float kr; float kg; float kb;
+    float range;   // 0〜1
+    float soft;    // 0〜1
+    float choke;   // px
+    float inv;
+    float show;
+};
+Texture2D    tex0 : register(t0);
+SamplerState smp0 : register(s0);
+
+float3 toHSV(float3 c) {
+    float mx = max(c.r, max(c.g, c.b));
+    float mn = min(c.r, min(c.g, c.b));
+    float d  = mx - mn;
+    float hh = 0.0;
+    if (d > 0.00001) {
+        if (mx == c.r)      hh = (c.g - c.b) / d;
+        else if (mx == c.g) hh = 2.0 + (c.b - c.r) / d;
+        else                hh = 4.0 + (c.r - c.g) / d;
+        hh = frac(hh / 6.0 + 1.0);
+    }
+    return float3(hh, (mx > 0.0) ? d / mx : 0.0, mx);
+}
+
+// その場所を残すか（1=残す 0=消す）
+float keepAt(float2 uv) {
+    float4 c = tex0.Sample(smp0, uv);
+    if (c.a <= 0.0) return 0.0;
+    float3 rgb = c.rgb / c.a;
+    float m;
+    if (mode < 0.5) {
+        float3 p = toHSV(rgb);
+        float3 k = toHSV(float3(kr, kg, kb));
+        float dh = abs(p.x - k.x);
+        dh = min(dh, 1.0 - dh) * 2.0 * min(p.y, k.y) * 1.5;
+        float ds = p.y - k.y;
+        float dv = (p.z - k.z) * 0.8;
+        float d  = sqrt(dh * dh + ds * ds + dv * dv);
+        float r0 = range * 0.6;
+        m = 1.0 - smoothstep(r0, r0 + soft * 0.4 + 0.001, d);
+    } else {
+        float L = dot(rgb, float3(0.299, 0.587, 0.114));
+        if (mode > 1.5) L = 1.0 - L;
+        float t = 1.0 - range;            // 範囲を広げるほど残る
+        m = smoothstep(t - soft * 0.3 - 0.001, t + soft * 0.3, L);
+    }
+    if (inv > 0.5) m = 1.0 - m;
+    return m;
+}
+
+float4 psmain(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target {
+    float4 c = tex0.Sample(smp0, uv);
+    float m = keepAt(uv);
+    // 縮める：周りに「消す」所があれば自分も消す（縁の色残りを減らす）
+    if (choke > 0.0) {
+        float2 px = float2(1.0 / w, 1.0 / h) * choke;
+        [unroll] for (int i = 0; i < 8; i++) {
+            float an = i * 0.7853982;
+            m = min(m, keepAt(uv + float2(cos(an), sin(an)) * px));
+        }
+    }
+    if (show > 0.5) {
+        return float4(lerp(c.rgb, float3(1, 0, 0) * c.a, (1.0 - m) * 0.6), c.a);
+    }
+    return c * m;
+}
+]]
+
+local function rgb(c)
+    return math.floor(c / 65536) % 256 / 255, math.floor(c / 256) % 256 / 255, c % 256 / 255
+end
+local kr, kg, kb = rgb(key)
+obj.pixelshader("psmain", "object", "object", {
+    obj.w, obj.h, mode, kr, kg, kb, range / 100, soft / 100, choke, invert, show,
+}, "copy", "clamp")

@@ -1,0 +1,95 @@
+--label:endy\画風・質感
+--filter
+--information:漫画調 (endy) v0.1
+--select@mode:色,モノクロ=0,2色=1,元の色を薄く残す=2
+--track@line:線の強さ,0,100,70,0.1
+--track@lw:線の太さ(px),0.5,5,1.2,0.1
+--track@levels:トーンの段階,2,6,3,1
+--track@dot:網点の大きさ(px),2,30,6,0.1
+--track@bias:明るさ,-100,100,0,0.1
+--track@mix:適用度,0,100,100,0.1
+--color@ink:インクの色,0x101018
+--color@paper:紙の色,0xffffff
+--color@tone:トーンの色,0x2a6fd6
+--hide@tone:mode==0
+--hide@tone:mode==2
+--[[pixelshader@psmain:
+cbuffer constant0 : register(b0) {
+    float w;
+    float h;
+    float mode;     // 0=モノクロ 1=2色 2=元の色を薄く残す
+    float lineK;    // 線の強さ 0〜1
+    float lw;       // 線の太さ（ピクセル）
+    float levels;   // トーンの段階
+    float dotSz;    // 網点の大きさ（ピクセル）
+    float bias;     // 明るさの調整 -1〜1
+    float mix;      // 適用度 0〜1
+    float ir; float ig; float ib;   // インクの色
+    float pr; float pg; float pb;   // 紙の色
+    float tr; float tg; float tb;   // トーンの色
+};
+Texture2D    tex0 : register(t0);
+SamplerState smp0 : register(s0);
+
+float3 colAt(float2 uv) {
+    float4 c = tex0.Sample(smp0, uv);
+    return (c.a > 0.0) ? c.rgb / c.a : float3(1, 1, 1);
+}
+
+float4 psmain(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target {
+    float4 src = tex0.Sample(smp0, uv);
+    if (src.a <= 0.0) return src;
+    float3 col = src.rgb / src.a;
+    const float3 LW = float3(0.299, 0.587, 0.114);
+
+    // 線画：周り8点の色の差（Sobel）。色の境目も拾えるようRGBそれぞれで見て一番強い差を使う
+    float2 t = float2(lw / w, lw / h);
+    float3 tl = colAt(uv + t * float2(-1, -1)), tc = colAt(uv + t * float2(0, -1)), tr2 = colAt(uv + t * float2(1, -1));
+    float3 ml = colAt(uv + t * float2(-1,  0)),                                    mr = colAt(uv + t * float2(1,  0));
+    float3 bl = colAt(uv + t * float2(-1,  1)), bc = colAt(uv + t * float2(0,  1)), br = colAt(uv + t * float2(1,  1));
+    float3 gx = (tr2 + 2.0 * mr + br) - (tl + 2.0 * ml + bl);
+    float3 gy = (bl + 2.0 * bc + br) - (tl + 2.0 * tc + tr2);
+    float3 g  = sqrt(gx * gx + gy * gy);
+    float  edge = saturate((max(g.r, max(g.g, g.b)) - 0.15) * 2.5) * lineK;
+
+    // トーン：明るさを段階に分け、中間の段階は網点（45度回転した格子）で表す
+    float lum  = saturate(pow(saturate(dot(col, LW)), 0.6) + bias);   // 漫画は白地が多いので中間を持ち上げる
+    float q    = floor(lum * levels) / max(levels - 1.0, 1.0);
+    float dark = 1.0 - saturate(q);
+    float2 p   = uv * float2(w, h);
+    float2 rp  = float2(p.x + p.y, p.y - p.x) * 0.70710678;   // 45度回転
+    float2 cell = frac(rp / dotSz) - 0.5;
+    float  rad  = sqrt(dark / 3.14159265) * 1.15;             // 塗りの割合に合わせた点の半径
+    float  d    = length(cell);
+    float  dotm = 1.0 - smoothstep(rad - 0.06, rad + 0.06, d);
+    float  cover = (dark > 0.98) ? 1.0 : ((dark < 0.02) ? 0.0 : dotm);
+
+    float3 ink   = float3(ir, ig, ib);
+    float3 paper = float3(pr, pg, pb);
+    float3 res;
+    if (mode < 0.5) {
+        res = lerp(paper, ink, cover);
+    } else if (mode < 1.5) {
+        res = lerp(paper, float3(tr, tg, tb), cover);
+    } else {
+        float3 light = lerp(col, paper, 0.35);
+        res = light * lerp(1.0, 0.55, cover);
+    }
+    res = lerp(res, ink, edge);                 // 線を一番上に描く
+    res = lerp(col, res, mix);
+    return float4(res * src.a, src.a);
+}
+]]
+
+local function rgb(c)
+    return math.floor(c / 65536) % 256 / 255, math.floor(c / 256) % 256 / 255, c % 256 / 255
+end
+if mix > 0 then
+    local ir, ig, ib = rgb(ink)
+    local pr, pg, pb = rgb(paper)
+    local tr, tg, tb = rgb(tone)
+    obj.pixelshader("psmain", "object", "object", {
+        obj.w, obj.h, mode, line / 100, lw, levels, dot, bias / 100, mix / 100,
+        ir, ig, ib, pr, pg, pb, tr, tg, tb,
+    }, "copy", "clamp")
+end

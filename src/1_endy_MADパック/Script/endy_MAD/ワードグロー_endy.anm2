@@ -1,0 +1,79 @@
+--label:endy\文字
+--filter
+--information:ワードグロー (endy) v0.1 ※文字（歌詞ワード・テキスト）や図形のまわりを光らせる。歌詞ワードの下に付ける。光らせ方：外に光る／ネオン管（芯が白く光る）／文字ごと光る。「拍で脈打つ」で拍に合わせて光が強くなる
+--select@gmode:光らせ方,外に光る=0,ネオン管=1,文字ごと光る=2
+--color@gcol:光の色,0x45e6ff
+--track@rad:光の広がり(px),1,200,24,0.1
+--track@str:強さ(%),0,300,140,0.1
+--track@pulse:拍で脈打つ(%),0,100,0,0.1
+--track@bper:何拍ごと,0.25,8,1,0.01
+--track@bbpm:BPM(グリッド未設定時),40,300,120,0.01
+--[[pixelshader@pstint:
+cbuffer constant0 : register(b0) {
+    float cr; float cg; float cb;
+    float whiteMix;    // 光の色を白に寄せる量
+    float keepOrig;    // 元の色を残す量
+    float pad0; float pad1; float pad2;
+};
+Texture2D    tex0 : register(t0);
+SamplerState smp0 : register(s0);
+float4 pstint(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target {
+    float4 c = tex0.Sample(smp0, uv);
+    float3 tint = lerp(float3(cr, cg, cb), float3(1.0, 1.0, 1.0), whiteMix);
+    float3 rgb = lerp(tint * c.a, c.rgb, keepOrig);
+    return float4(rgb, c.a);
+}
+]]
+
+if obj.w <= 0 or obj.h <= 0 then return end
+
+-- 拍で脈打つ
+local k = 1
+if pulse > 0 then
+    local tempo, _, offset = obj.getinfo("bpm")
+    if not tempo or tempo <= 0 then tempo, offset = bbpm, 0 end
+    local beats = ((obj.frame_s + obj.frame) / obj.framerate - (offset or 0)) * tempo / 60 / bper
+    local ph = beats - math.floor(beats)
+    k = 1 + pulse / 100 * 1.2 * math.exp(-ph * 5)
+end
+local R = rad * (0.85 + 0.15 * k)
+local S = str / 100 * k
+
+local m = math.ceil(R * 2.2) + 2
+if not obj.getinfo("filter") then
+    obj.effect("領域拡張", "上", m, "下", m, "左", m, "右", m)
+end
+local W, H = obj.w, obj.h
+local cr = math.floor(gcol / 65536) % 256 / 255
+local cg = math.floor(gcol / 256) % 256 / 255
+local cb = gcol % 256 / 255
+
+obj.copybuffer("cache:endy_wg_src", "object")
+-- 広い光
+obj.pixelshader("pstint", "object", "object", { cr, cg, cb, 0, 0, 0, 0, 0 }, "copy")
+obj.effect("ぼかし", "範囲", R, "サイズ固定", 1)
+obj.copybuffer("cache:endy_wg_wide", "object")
+-- 近い光
+obj.copybuffer("object", "cache:endy_wg_src")
+obj.pixelshader("pstint", "object", "object", { cr, cg, cb, 0.3, 0, 0, 0, 0 }, "copy")
+obj.effect("ぼかし", "範囲", math.max(R * 0.3, 1), "サイズ固定", 1)
+obj.copybuffer("cache:endy_wg_near", "object")
+
+obj.setoption("drawtarget", "tempbuffer", W, H)
+obj.copybuffer("object", "cache:endy_wg_wide")
+local a = S
+while a > 0 do
+    obj.draw(0, 0, 0, 1, math.min(a, 1))
+    a = a - 1
+end
+obj.copybuffer("object", "cache:endy_wg_near")
+obj.draw(0, 0, 0, 1, math.min(S * 0.8, 1))
+-- 本体
+obj.copybuffer("object", "cache:endy_wg_src")
+if gmode == 1 then
+    obj.pixelshader("pstint", "object", "object", { cr, cg, cb, 0.85, 0, 0, 0, 0 }, "copy")   -- ネオン管：芯は白っぽく
+elseif gmode == 2 then
+    obj.pixelshader("pstint", "object", "object", { cr, cg, cb, 0.35, 0.25, 0, 0, 0 }, "copy") -- 文字ごと光の色に
+end
+obj.draw(0, 0, 0, 1, 1)
+obj.load("tempbuffer")

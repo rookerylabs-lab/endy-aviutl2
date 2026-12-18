@@ -1,0 +1,71 @@
+--label:endy\崩し
+--filter
+--information:グリッチ (endy) v0.5
+--track@amount:強さ,0,100,40,0.1
+--track@blocks:ブロック数,1,100,24,1
+--track@speed:変化速度,0,60,15,0.1
+--track@rgb:色ずれ,0,200,40,0.1
+--track@angle:向き(度),0,360,0,0.1
+--select@rmode:向きの変化,角度どおり=0,縦=3,ランダム(縦横)=1,ランダム(全方向)=2
+--[[pixelshader@psmain:
+cbuffer constant0 : register(b0) {
+    float seed;     // 時間から作る乱数の種
+    float amount;   // 強さ 0.0〜1.0
+    float blocks;   // 横帯の分割数
+    float rgb;      // 色ずれ量（ピクセル）
+    float w;
+    float h;
+    float ca;       // 向き cos
+    float sa;       // 向き sin
+};
+Texture2D    tex0 : register(t0);
+SamplerState smp0 : register(s0);
+float hash(float2 p){
+    return frac(sin(dot(p, float2(127.1, 311.7))) * 43758.5453);
+}
+float4 psmain(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target {
+    float2 size = float2(w, h);
+    float2 d  = float2(ca, sa);                  // ずれる向き
+    float2 nn = float2(-sa, ca);                 // 帯を区切る向き
+    float2 p  = (uv - 0.5) * size;
+    float  Ln = abs(w * nn.x) + abs(h * nn.y);
+    float  Ld = abs(w * d.x) + abs(h * d.y);
+    float  bc = dot(p, nn) / Ln + 0.5;           // 0〜1
+    float band   = floor(bc * blocks);
+    float r      = hash(float2(band, seed));
+    float active = step(1.0 - amount, r);
+    float shift  = (hash(float2(band, seed + 7.0)) * 2.0 - 1.0) * 0.3 * Ld * active;  // ピクセル
+    float2 sp    = uv + d * shift / size;
+    float2 off   = d * rgb * active / size;
+
+    float4 c;
+    c.r = tex0.Sample(smp0, sp + off).r;
+    c.g = tex0.Sample(smp0, sp).g;
+    c.b = tex0.Sample(smp0, sp - off).b;
+    c.a = tex0.Sample(smp0, sp).a;
+
+    float n = hash(float2(floor(dot(p, d) / Ld * 256.0), band + seed));
+    c.rgb = lerp(c.rgb, c.rgb * (0.6 + 0.8 * n), active * 0.3);
+    return c;
+}
+]]
+local t = obj.time
+
+-- 向き：固定なら指定の角度、ランダムなら切り替わるたびに選び直す
+local function pickAngle(key)
+    if rmode == 1 then
+        return obj.rand(0, 3, 21, key) * 90
+    elseif rmode == 2 then
+        return obj.rand(0, 3599, 21, key) / 10
+    elseif rmode == 3 then
+        return 90
+    end
+    return angle
+end
+
+-- 時間を speed で量子化 → カクッと切り替わるデジタルグリッチ感
+local step = math.floor(t * speed)
+local rad  = math.rad(pickAngle(step))
+
+obj.pixelshader("psmain", "object", "object",
+    { step, amount / 100, blocks, rgb, obj.w, obj.h, math.cos(rad), math.sin(rad) }, "copy", "clamp")

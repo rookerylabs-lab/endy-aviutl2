@@ -1,0 +1,89 @@
+--label:endy\文字
+--filter
+--information:文字グリッチ (endy) v0.4
+--track@amount:強さ,0,100,50,0.1
+--track@freq:発生頻度(回/秒),0,30,4,0.01
+--track@dur:持続(秒),0.01,1,0.12,0.01
+--track@slices:スライス数,2,60,8,1
+--track@rgb:色ずれ(px),0,100,6,0.1
+--check@blink:一瞬消える,1
+--track@angle:向き(度),0,360,0,0.1
+--select@rmode:向きの変化,角度どおり=0,縦=3,ランダム(縦横)=1,ランダム(全方向)=2
+--[[pixelshader@psmain:
+cbuffer constant0 : register(b0) {
+    float seed;
+    float amount;   // 0〜1
+    float slices;   // 横の切れ目の数
+    float rgb;      // 色ずれ（ピクセル）
+    float blank;    // 1=このコマは消す
+    float w;
+    float h;
+    float ca;
+    float sa;
+};
+Texture2D    tex0 : register(t0);
+SamplerState smp0 : register(s0);
+float hash(float2 p) {   // 大きな値でも崩れにくいハッシュ
+    float3 p3 = frac(float3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return frac((p3.x + p3.y) * p3.z);
+}
+float4 psmain(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target {
+    if (blank > 0.5) return float4(0, 0, 0, 0);
+    float2 size = float2(w, h);
+    float2 d  = float2(ca, sa);
+    float2 nn = float2(-sa, ca);
+    float2 p  = (uv - 0.5) * size;
+    float  Ln = abs(w * nn.x) + abs(h * nn.y);
+    float  Ld = abs(w * d.x) + abs(h * d.y);
+    float s      = floor((dot(p, nn) / Ln + 0.5) * slices);
+    float active = step(1.0 - amount, hash(float2(s, seed)));
+    float shift  = (hash(float2(s, seed + 3.0)) * 2.0 - 1.0) * 0.15 * Ld * active;
+    float2 sp    = uv + d * shift / size;
+    float2 off   = d * rgb * (0.3 + active) / size;
+    float4 g  = tex0.Sample(smp0, sp);
+    float4 cr = tex0.Sample(smp0, sp + off);
+    float4 cb = tex0.Sample(smp0, sp - off);
+    float4 c;
+    c.r = cr.r;
+    c.g = g.g;
+    c.b = cb.b;
+    c.a = max(g.a, max(cr.a, cb.a));
+    c.rgb = min(c.rgb, c.a);
+    return c;
+}
+]]
+
+-- 向き：固定なら指定の角度、ランダムなら切り替わるたびに選び直す
+local function pickAngle(key)
+    if rmode == 1 then
+        return obj.rand(0, 3, 21, key) * 90
+    elseif rmode == 2 then
+        return obj.rand(0, 3599, 21, key) / 10
+    elseif rmode == 3 then
+        return 90
+    end
+    return angle
+end
+
+-- 時間を「1回分の枠」に区切り、各枠のランダムな位置で短くグリッチを起こす
+local burst = false
+local slot = 0
+if freq > 0 then
+    local period = 1 / freq
+    slot = math.floor(obj.time / period)
+    local start = slot * period + obj.rand(0, 1000, 11, slot) / 1000 * math.max(period - dur, 0)
+    burst = obj.time >= start and obj.time < start + dur
+end
+
+if burst and amount > 0 then
+    local step = obj.frame
+    local rad = math.rad(pickAngle(slot))
+    local blank = 0
+    if blink == 1 and obj.rand(0, 1000, 12, step) < 250 then
+        blank = 1
+    end
+    obj.pixelshader("psmain", "object", "object",
+        { obj.rand(0, 999, 13, step), amount / 100, slices, rgb, blank,
+          obj.w, obj.h, math.cos(rad), math.sin(rad) }, "copy", "clip")
+end

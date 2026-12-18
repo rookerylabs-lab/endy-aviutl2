@@ -1,0 +1,127 @@
+--label:endy\画面づくり
+--information:記憶の断片 (endy) v0.1 ※画像や動画（最大6つ）を、雪のようにくるくる回しながら降らせる／舞い上げる／周りを回す／正面に飛ばす。何も選ばないと、かけたオブジェクト自身が使われる。グロー（RGBグロー等）を重ねると、電子データが降ってくるように見える
+--file@f1:画像・動画1
+--file@f2:画像・動画2
+--file@f3:画像・動画3
+--file@f4:画像・動画4
+--file@f5:画像・動画5
+--file@f6:画像・動画6
+--select@mode:動き,雪のように降る=0,舞い上がる=1,周りを回る=2,正面に飛んでくる=3
+--track@num:枚数,1,80,24,1
+--track@size:大きさ(px),10,2000,220,0.1
+--track@var:大きさのばらつき(%),0,100,50,0.1
+--track@speed:速さ,0,500,100,0.1
+--track@spin:回転の強さ,0,100,60,0.1
+--track@sway:ゆらゆら,0,100,40,0.1
+--track@width:広がり(%),10,300,120,0.1
+--track@radius:回る半径(px),50,3000,600,0.1
+--track@alpha:不透明度,0,100,90,0.1
+--track@flick:ちらつき,0,100,15,0.1
+--track@seed:並び方,0,999,0,1
+--check@playmov:動画はコマの中で再生,1
+--hide@radius:mode~=2
+
+local files = {}
+for _, f in ipairs({ f1, f2, f3, f4, f5, f6 }) do
+    if f and f ~= "" then table.insert(files, f) end
+end
+local useSelf = (#files == 0)
+if useSelf then obj.copybuffer("cache:endy_frag_self", "object") end
+
+local VIDEO = { mp4 = 1, mov = 1, avi = 1, mkv = 1, webm = 1, m4v = 1, wmv = 1, flv = 1, mpg = 1, mpeg = 1, ts = 1, m2ts = 1 }
+local function isVideo(f)
+    local ext = f:match("%.([%w]+)$")
+    return ext and VIDEO[ext:lower()] == 1
+end
+local durs = {}
+local function loadPiece(k, toff)
+    if useSelf then
+        obj.copybuffer("object", "cache:endy_frag_self")
+        return true
+    end
+    local f = files[k]
+    if isVideo(f) then
+        if durs[k] == nil then
+            local n, rate, scale = obj.load("movie.info", f)
+            durs[k] = (n and rate and scale and rate > 0) and n * scale / rate or 0
+        end
+        local t = 0
+        if playmov == 1 or playmov == true then t = obj.time + toff end
+        if durs[k] > 0 then t = t % math.max(durs[k] - 0.05, 0.05) end
+        obj.load("movie", f, math.max(t, 0))
+        return true
+    end
+    return obj.load("image", f)
+end
+
+-- 乱数（毎フレーム同じ値になるよう、番号から決める）
+local function rnd(i, k)
+    return obj.rand(0, 100000, seed * 97 + k, i) / 100000
+end
+
+local SW, SH = obj.screen_w, obj.screen_h
+local T = obj.time
+local sp = speed / 100
+local pieces = {}
+for i = 1, num do
+    local r1, r2, r3, r4, r5, r6 = rnd(i, 1), rnd(i, 2), rnd(i, 3), rnd(i, 4), rnd(i, 5), rnd(i, 6)
+    local sz = size * (1 - var / 100 * 0.7 * r1)
+    local x, y, z = 0, 0, 0
+    local rx, ry, rz = 0, 0, 0
+    local spinK = spin / 100
+    local fade = 1
+    if mode == 0 or mode == 1 then
+        -- 雪：上から下へ（舞い上がるは逆）。1枚ごとに速さ・位置・回転が違う
+        local span = SH + sz * 2
+        local v = (90 + 140 * r2) * sp
+        local ph = (r3 * span + T * v) % span
+        y = -SH / 2 - sz + ph
+        if mode == 1 then y = -y end
+        x = (r4 - 0.5) * SW * width / 100 + math.sin(T * (0.6 + r5) + r6 * 6.28) * 80 * sway / 100
+        z = (r5 - 0.5) * 600
+        rx = (T * (40 + 90 * r2) + r3 * 360) * spinK
+        ry = (T * (30 + 80 * r4) + r5 * 360) * spinK
+        rz = (math.sin(T * (0.8 + r6) + r1 * 6.28) * 40) * spinK
+    elseif mode == 2 then
+        -- 周りを回る：輪になって回り、奥に行くほど小さく暗く
+        local a = r1 * 6.2832 + i / num * 6.2832 + T * 0.6 * sp
+        x = math.cos(a) * radius * (0.8 + 0.4 * r2)
+        z = math.sin(a) * radius * 0.8
+        y = (r3 - 0.5) * SH * 0.6 * width / 100 + math.sin(T * (0.7 + r4) + r5 * 6.28) * 60 * sway / 100
+        ry = -math.deg(a) + 90
+        rx = math.sin(T + r6 * 6.28) * 25 * spinK
+        rz = (r4 - 0.5) * 30 * spinK
+    else
+        -- 正面に飛んでくる：奥から手前へ広がりながら
+        local life = 2.5 / math.max(sp, 0.05)
+        local u = ((T + r2 * life) % life) / life
+        local ang = r3 * 6.2832
+        local spread = (0.15 + 0.85 * r4) * SW * 0.6 * width / 100
+        x = math.cos(ang) * spread * u
+        y = math.sin(ang) * spread * u * 0.7
+        z = 2500 - 3300 * u
+        rx = (u * 200 + r5 * 360) * spinK * 0.5
+        ry = (u * 160 + r6 * 360) * spinK * 0.5
+        rz = (u * 90 + r1 * 360) * spinK * 0.3
+        fade = math.min(u / 0.15, 1) * math.min((1 - u) / 0.1, 1)
+    end
+    local al = alpha / 100 * fade
+    if flick > 0 then
+        local fr = obj.rand(0, 1000, seed * 31 + i, obj.frame) / 1000
+        if fr < flick / 100 * 0.35 then al = al * (0.2 + fr) end
+    end
+    local k = useSelf and 1 or ((i - 1) % #files + 1)
+    table.insert(pieces, { k = k, x = x, y = y, z = z, rx = rx, ry = ry, rz = rz, sz = sz, al = al, toff = r6 * 7 })
+end
+
+-- 奥から順に描く
+table.sort(pieces, function(a, b) return a.z > b.z end)
+obj.setoption("drawtarget", "tempbuffer", SW, SH)
+for _, p in ipairs(pieces) do
+    if p.al > 0.003 and loadPiece(p.k, p.toff) and obj.w > 0 and obj.h > 0 then
+        local z = p.sz / math.max(obj.w, obj.h)
+        obj.draw(p.x, p.y, p.z, z, p.al, p.rx, p.ry, p.rz)
+    end
+end
+obj.load("tempbuffer")
+obj.ox, obj.oy = -obj.x, -obj.y

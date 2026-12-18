@@ -1,0 +1,52 @@
+--label:endy\画面づくり
+--filter
+--information:万華鏡 (endy) v0.1 ※映像を鏡で折り返して万華鏡にする。拍ごとに回すこともできる
+--track@segs:分割数,2,32,6,1
+--track@rot:回転(度),-360,360,0,0.1
+--track@rspd:回る速さ(度/秒),-720,720,20,0.1
+--check@beat:拍ごとにカクッと回す,0
+--track@zoom:拡大(%),20,400,100,0.1
+--track@sx:見る場所X(px),-3000,3000,0,0.1
+--track@sy:見る場所Y(px),-3000,3000,0,0.1
+--track@amount:適用度,0,100,100,0.1
+--track@bpm:BPM(グリッド未設定時),40,300,120,0.01
+--hide@bpm:beat==0
+--[[pixelshader@psmain:
+cbuffer constant0 : register(b0) {
+    float w;
+    float h;
+    float segs;
+    float rot;      // ラジアン
+    float zoom;
+    float sx;
+    float sy;
+    float amount;
+};
+Texture2D    tex0 : register(t0);
+SamplerState smp0 : register(s0);
+float4 psmain(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target {
+    float4 orig = tex0.Sample(smp0, uv);
+    float2 p   = (uv - 0.5) * float2(w, h);
+    float  r   = length(p);
+    float  a   = atan2(p.y, p.x) - rot;
+    float  seg = 6.2831853 / segs;
+    a = a - floor(a / seg) * seg;              // 0〜seg に折りたたむ
+    if (a > seg * 0.5) a = seg - a;           // 半分で鏡写し
+    float2 q   = float2(cos(a), sin(a)) * r / zoom + float2(sx, sy);
+    float4 c   = tex0.Sample(smp0, q / float2(w, h) + 0.5);
+    return lerp(orig, c, amount);
+}
+]]
+local a = rot + rspd * obj.time
+if beat == 1 then
+    local tempo, _, offset = obj.getinfo("bpm")
+    if not tempo or tempo <= 0 then tempo, offset = bpm, 0 end
+    local beats = ((obj.frame_s + obj.frame) / obj.framerate - (offset or 0)) * tempo / 60
+    local n = math.floor(beats)
+    local ph = beats - n
+    local step = 360 / math.max(segs, 1)
+    a = rot + (n + (1 - (1 - math.min(ph / 0.25, 1)) ^ 3)) * step * (rspd >= 0 and 1 or -1)
+end
+obj.pixelshader("psmain", "object", "object", {
+    obj.w, obj.h, segs, math.rad(a), zoom / 100, sx, sy, amount / 100,
+}, "copy", "mirror")

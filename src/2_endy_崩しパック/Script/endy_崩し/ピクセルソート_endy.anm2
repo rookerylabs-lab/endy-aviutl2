@@ -1,0 +1,64 @@
+--label:endy\崩し
+--filter
+--information:ピクセルソート (endy) v0.1 ※明るい所（暗い所）の色が一方向に溶けて流れる、グリッチアートの定番
+--track@th:しきい値,0,100,60,0.1
+--select@target:流す所,明るい所=0,暗い所=1
+--track@len:長さ(px),0,1500,220,0.1
+--track@ang:向き(度),0,360,90,0.1
+--track@vari:長さのばらつき,0,100,70,0.1
+--track@lines:筋の細かさ(px),1,40,3,0.1
+--track@speed:筋の変化(回/秒),0,30,0,0.1
+--track@amount:適用度,0,100,100,0.1
+--[[pixelshader@psmain:
+cbuffer constant0 : register(b0) {
+    float w;
+    float h;
+    float th;
+    float target;
+    float len;      // px
+    float ca;
+    float sa;
+    float vari;
+    float lines;
+    float seed;
+    float amount;
+};
+Texture2D    tex0 : register(t0);
+SamplerState smp0 : register(s0);
+float hash(float2 p) {
+    float3 p3 = frac(float3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return frac((p3.x + p3.y) * p3.z);
+}
+float keyOf(float4 c) {
+    float3 rgb = (c.a > 0.0) ? c.rgb / c.a : float3(0, 0, 0);
+    float L = dot(rgb, float3(0.299, 0.587, 0.114));
+    return (target > 0.5) ? 1.0 - L : L;
+}
+float4 psmain(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target {
+    float4 c   = tex0.Sample(smp0, uv);
+    float2 d   = float2(ca, sa);
+    float2 nn  = float2(-sa, ca);
+    float2 p   = uv * float2(w, h);
+    float  row = floor(dot(p, nn) / lines);
+    float  L   = len * lerp(1.0, hash(float2(row, seed)), vari);
+    // 流れてくる側（向きの反対）をさかのぼって、しきい値を超えた一番強い色を探す
+    float4 best = c;
+    float  bk   = keyOf(c) * step(th, keyOf(c));
+    [unroll] for (int k = 1; k <= 24; k++) {
+        float  f  = k / 24.0;
+        float4 s  = tex0.Sample(smp0, uv - d * L * f / float2(w, h));
+        float  ky = keyOf(s);
+        float  sc = ky * step(th, ky) * (1.0 - f * 0.5);   // 遠いほど弱く
+        if (sc > bk) { bk = sc; best = s; }
+    }
+    float4 o = best;
+    return lerp(c, o, amount);
+}
+]]
+local a = math.rad(ang)
+local seed = 0
+if speed > 0 then seed = math.floor(obj.time * speed) % 97 end
+obj.pixelshader("psmain", "object", "object", {
+    obj.w, obj.h, th / 100, target, len, math.cos(a), math.sin(a), vari / 100, lines, seed, amount / 100,
+}, "copy", "clamp")

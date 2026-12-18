@@ -1,0 +1,46 @@
+--label:endy\画面づくり
+--filter
+--information:窓切り抜き (endy) v0.1 ※映像の上下左右を切って窓にする。分割画面・小窓・帯（レターボックス）に
+--track@left:左を切る(%),0,100,0,0.1
+--track@right:右を切る(%),0,100,0,0.1
+--track@top:上を切る(%),0,100,0,0.1
+--track@bottom:下を切る(%),0,100,0,0.1
+--track@border:枠の太さ(px),0,100,0,0.1
+--color@bcol:枠の色,0xffffff
+--track@slant:斜めに切る(度),-45,45,0,0.1
+--select@outside:窓の外,透明=0,黒=1
+--[[pixelshader@psmain:
+cbuffer constant0 : register(b0) {
+    float w;
+    float h;
+    float l;
+    float r;
+    float t;
+    float b;
+    float bw;       // 枠の太さ（px）
+    float br; float bg; float bb;
+    float sl;       // 斜め（tan）
+    float outside;
+};
+Texture2D    tex0 : register(t0);
+SamplerState smp0 : register(s0);
+float4 psmain(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target {
+    float4 c  = tex0.Sample(smp0, uv);
+    float2 p  = uv * float2(w, h);
+    float  sx = (p.y - h * 0.5) * sl;                   // 斜めの分だけ左右の線をずらす
+    float  x0 = w * l + sx;
+    float  x1 = w * (1.0 - r) + sx;
+    float  y0 = h * t;
+    float  y1 = h * (1.0 - b);
+    float  d  = min(min(p.x - x0, x1 - p.x), min(p.y - y0, y1 - p.y));   // 窓の縁までの距離（内側が+）
+    float4 outC = (outside > 0.5) ? float4(0, 0, 0, 1) : float4(0, 0, 0, 0);
+    if (d < 0.0) return outC;
+    if (d < bw) return float4(br, bg, bb, 1.0);
+    return c;
+}
+]]
+obj.pixelshader("psmain", "object", "object", {
+    obj.w, obj.h, left / 100, right / 100, top / 100, bottom / 100, border,
+    math.floor(bcol / 65536) % 256 / 255, math.floor(bcol / 256) % 256 / 255, bcol % 256 / 255,
+    math.tan(math.rad(slant)), outside,
+}, "copy", "clamp")

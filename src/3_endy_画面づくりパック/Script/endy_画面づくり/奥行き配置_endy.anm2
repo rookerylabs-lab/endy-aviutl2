@@ -1,0 +1,25 @@
+--label:endy\画面づくり
+--information:奥行き配置 (endy) v0.1 ※レイヤー番号に応じて自動で奥へ並べる。カメラ制御と組み合わせて使う
+--track@spacing:レイヤーごとの奥行き,0,2000,300,0.1
+--track@base:手前にするレイヤー,1,100,1,1
+--track@spread:左右のばらつき,0,2000,0,0.1
+--track@tilt:傾きのばらつき(度),0,45,0,0.1
+--check@shrink:遠いほど小さく見せない,0
+
+-- レイヤーが base から離れるほど奥（Zを大きく）に置く
+local depth = (obj.layer - base) * spacing
+obj.oz = obj.oz + depth
+
+-- レイヤーごとに決まった値でばらす（毎フレーム同じ値＝ガタつかない）
+if spread > 0 then
+    obj.ox = obj.ox + obj.rand(-1000, 1000, -(obj.layer + 1), 0) / 1000 * spread
+end
+if tilt > 0 then
+    obj.rz = obj.rz + obj.rand(-1000, 1000, -(obj.layer + 51), 0) / 1000 * tilt
+end
+
+-- 遠くに置いても見かけの大きさを保つ（カメラの視点からの距離で補正）
+if shrink == 1 and depth ~= 0 then
+    local d = 1024
+    obj.zoom = obj.zoom * (d + depth) / d
+end

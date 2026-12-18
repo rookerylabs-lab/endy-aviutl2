@@ -1,0 +1,99 @@
+--label:endy\崩し
+--filter
+--information:VHS / 古いTV風 (endy) v0.2
+--track@amount:強さ,0,100,70,0.1
+--track@wobble:揺れ,0,100,30,0.1
+--track@noise:ノイズ,0,100,30,0.1
+--track@scan:走査線,0,100,40,0.1
+--track@bleed:色にじみ(px),0,30,4,0.1
+--track@wspeed:揺れの速度,0,10,1,0.01
+--check@track:トラッキングの乱れ,1
+--track@bspeed:乱れの速度(回/秒),0,5,0.15,0.01
+--track@bands:乱れの本数,1,6,1,1
+--track@bwidth:乱れの太さ(%),1,50,4,0.1
+--track@bpower:乱れの強さ(px),0,300,40,0.1
+--track@angle:流れる向き(度),0,360,0,0.1
+--hide@bspeed:track==0
+--hide@bands:track==0
+--hide@bwidth:track==0
+--hide@bpower:track==0
+--[[pixelshader@psmain:
+cbuffer constant0 : register(b0) {
+    float w;
+    float h;
+    float t;        // 時間（秒）
+    float amount;   // 0〜1
+    float wobble;   // 0〜1
+    float noise;    // 0〜1
+    float scan;     // 0〜1
+    float bleed;    // ピクセル
+    float trk;      // 0/1
+    float wspeed;   // 揺れの速度（倍）
+    float bspeed;   // 乱れの帯が流れる速さ（回/秒）
+    float bands;    // 帯の本数
+    float bwidth;   // 帯の太さ（画面に対する割合）
+    float bpower;   // 帯の中のずれ（ピクセル）
+    float ang;      // 流れる向き（ラジアン、0=下から上）
+};
+Texture2D    tex0 : register(t0);
+SamplerState smp0 : register(s0);
+float hash(float2 p) { return frac(sin(dot(p, float2(127.1, 311.7))) * 43758.5453); }
+float4 psmain(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target {
+    float4 orig = tex0.Sample(smp0, uv);
+    float  y    = uv.y * h;
+
+    // 向き：mv=帯が流れる方向、sd=ずれる方向（0度なら帯は下から上、ずれは横）
+    float2 mv = float2(sin(ang), -cos(ang));
+    float2 sd = float2(cos(ang), sin(ang));
+    float2 p  = (uv - 0.5) * float2(w, h);
+    float  rc = dot(p, mv);                                   // 流れ方向の座標（ピクセル）
+    float  L  = abs(w * mv.x) + abs(h * mv.y);                // 画面の長さ（その向きで）
+    float  s  = rc / L;                                       // -0.5〜0.5
+
+    // 行ごとの揺れ（テープのよれ）
+    float tw = t * wspeed;
+    float dx = (sin(rc * 0.05 - tw * 7.0) * 0.5 + sin(rc * 0.013 + tw * 3.0)) * wobble * 3.0;
+
+    // トラッキングの乱れ：帯が流れる
+    float band = 0.0;
+    if (trk > 0.5) {
+        [loop] for (int k = 0; k < (int)bands; k++) {
+            float c = frac(t * bspeed + k / bands + k * 0.137) - 0.5;
+            band = max(band, saturate(1.0 - abs(s - c) / max(bwidth, 0.001)));
+        }
+        dx += (hash(float2(floor(rc), floor(t * 30.0))) - 0.5) * bpower * band;
+    }
+    float2 u = uv + sd * dx / float2(w, h);
+
+    // 色にじみ：赤と青を横にずらしてぼかす
+    float3 col;
+    col.g = tex0.Sample(smp0, u).g;
+    float rr = 0.0, bb = 0.0;
+    [unroll] for (int i = 0; i < 5; i++) {
+        float k = (i - 2) * 0.5;
+        rr += tex0.Sample(smp0, u + float2((bleed + k * bleed) / w, 0)).r;
+        bb += tex0.Sample(smp0, u - float2((bleed + k * bleed) / w, 0)).b;
+    }
+    col.r = rr / 5.0;
+    col.b = bb / 5.0;
+
+    // 少し色を抜く・走査線・ノイズ・周辺減光
+    float lum = dot(col, float3(0.299, 0.587, 0.114));
+    col = lerp(float3(lum, lum, lum), col, 0.8);
+    col *= 1.0 - scan * 0.5 * (0.5 + 0.5 * cos(y * 3.14159265));
+    float n = hash(uv * float2(w, h) + frac(t * 13.7) * 100.0) - 0.5;
+    col += n * (noise * 0.25 + band * 0.4);
+    float2 dv = (uv - 0.5) * float2(1.0, h / w);
+    col *= 1.0 - 0.35 * dot(dv, dv) * 2.0;
+
+    col = saturate(col) * orig.a;   // 乗算済みアルファに戻す
+    return float4(lerp(orig.rgb, col, amount), orig.a);
+}
+]]
+
+if amount > 0 then
+    obj.pixelshader("psmain", "object", "object", {
+        obj.w, obj.h, obj.time, amount / 100, wobble / 100, noise / 100, scan / 100, bleed, track,
+        wspeed, bspeed, bands, bwidth / 100, bpower, math.rad(angle),
+    }, "copy", "clamp")
+end

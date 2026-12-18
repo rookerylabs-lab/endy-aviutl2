@@ -1,0 +1,67 @@
+--label:endy\画面づくり
+--filter
+--information:集中線 (endy) v0.2
+--track@count:本数,10,400,120,1
+--track@inner:内側の空き(%),0,100,45,0.1
+--track@thick:太さ(px),0.5,40,4,0.1
+--track@vari:ばらつき,0,100,50,0.1
+--track@speed:ちらつき速度,0,60,12,0.1
+--track@opacity:不透明度,0,100,100,0.1
+--track@cx:中心X,-4000,4000,0,0.1
+--track@cy:中心Y,-4000,4000,0,0.1
+--color@col:色,0xffffff
+--[[pixelshader@psmain:
+cbuffer constant0 : register(b0) {
+    float w;
+    float h;
+    float cx;        // 中心（ピクセル、画面中央からの位置）
+    float cy;
+    float count;     // 本数
+    float inner;     // 内側の空き 0〜1
+    float thick;     // 太さ（ピクセル）
+    float vari;      // ばらつき 0〜1
+    float seed;
+    float cr;
+    float cg;
+    float cb;
+    float alpha;     // 不透明度 0〜1
+};
+Texture2D    tex0 : register(t0);
+SamplerState smp0 : register(s0);
+float hash(float2 p) {   // 大きな値でも崩れにくいハッシュ
+    float3 p3 = frac(float3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return frac((p3.x + p3.y) * p3.z);
+}
+float4 psmain(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target {
+    float4 c    = tex0.Sample(smp0, uv);
+    float2 size = float2(w, h);
+    float2 d    = uv * size - (size * 0.5 + float2(cx, cy));
+    float  r    = length(d);
+    float  hd   = 0.5 * length(size);
+    float  f    = (atan2(d.y, d.x) / 6.2831853 + 0.5) * count;  // 何本目の線の区画か
+    float  idx  = floor(f);
+    float  h1   = hash(float2(idx, seed));
+    float  h2   = hash(float2(idx + 0.37, seed));
+    float  h3   = hash(float2(idx + 0.71, seed));
+    float  center = idx + 0.5 + (h1 - 0.5) * 0.8 * vari;        // 線の向きを少しばらす
+    float  pxd    = abs(f - center) / count * 6.2831853 * r;    // 線からの距離（ピクセル）
+    float  r0     = inner * hd * (1.0 + (h3 - 0.5) * vari * 0.6);
+    float  grow   = smoothstep(r0, r0 + hd * 0.2, r);         // 内側の端は細く消える
+    float  tw     = thick * (0.5 + h2) * grow * 0.5;
+    float  la     = saturate(tw + 0.5 - pxd) * step(r0, r) * step(0.15 * vari, h2) * alpha;
+    float3 lc     = float3(cr, cg, cb) * la;                    // 乗算済みで重ねる
+    return float4(lc + c.rgb * (1.0 - la), la + c.a * (1.0 - la));
+}
+]]
+
+local i = math.floor(obj.time * speed)
+local r = math.floor(col / 65536) % 256 / 255
+local g = math.floor(col / 256) % 256 / 255
+local b = col % 256 / 255
+if opacity > 0 then
+    obj.pixelshader("psmain", "object", "object", {
+        obj.w, obj.h, cx, cy, math.floor(count), inner / 100, thick, vari / 100,
+        obj.rand(0, 999, -7, i), r, g, b, opacity / 100,
+    }, "copy", "clamp")
+end
