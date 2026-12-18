@@ -1,0 +1,16 @@
+[Effect.0]
+effect.name=スリットスキャン_endy
+帯の数=12
+帯の向き=真ん中から
+1本ごとの遅れ(コマ)=4
+[Effect.1]
+effect.name=色収差_endy
+ずらし量=5.0
+揺れ量=4.0
+[Effect.2]
+effect.name=RGBグロー_endy
+しきい値=65.0
+範囲(px)=24.0
+強さ(%)=80.0
+色ずれ(px)=3.0
+ちらつき=0.0

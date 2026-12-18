@@ -1,0 +1,15 @@
+[Effect.0]
+effect.name=フラッシュ_endy
+強さ=55.0
+長さ(秒)=0.35
+タイミング=先頭から減衰
+種類=白飛び
+色=ffffff
+[Effect.1]
+effect.name=インク画調_endy
+元の色を残す=70.0
+残す鮮やかさの基準=30.0
+[Effect.2]
+effect.name=印刷ザラつき_endy
+ザラつき=20.0
+紙の色をのせる=20.0

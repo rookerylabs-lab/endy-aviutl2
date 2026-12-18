@@ -1,0 +1,10 @@
+[Effect.0]
+effect.name=縁取り_endy
+太さ(px)=4.0
+色=000000
+外側の太さ(px)=0.0
+なめらかさ(px)=1.0
+不透明度=100.0
+[Effect.1]
+effect.name=砕け散る_endy
+割れる時刻(秒)=1.00

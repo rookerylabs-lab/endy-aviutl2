@@ -1,0 +1,14 @@
+[Effect.0]
+effect.name=文字型抜き_endy
+文字=ENDY
+文字の大きさ=420.0
+太字=1
+文字の外=暗く残す
+外の明るさ=15.0
+[Effect.1]
+effect.name=縁取り_endy
+太さ(px)=3.0
+色=ffffff
+外側の太さ(px)=0.0
+なめらかさ(px)=1.0
+不透明度=100.0

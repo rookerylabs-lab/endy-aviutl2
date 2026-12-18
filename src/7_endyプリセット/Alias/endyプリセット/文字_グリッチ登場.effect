@@ -1,0 +1,12 @@
+[Effect.0]
+effect.name=キネティックタイポ_endy
+スタイル=スラム
+文字の遅れ(秒)=0.030
+動きの時間(秒)=0.25
+順番=ランダム
+[Effect.1]
+effect.name=文字グリッチ_endy
+[Effect.2]
+effect.name=色収差_endy
+ずらし量=6.0
+向きの変化=ランダム(縦横)

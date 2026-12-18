@@ -1,0 +1,4 @@
+[Effect.0]
+effect.name=レンズ歪み_endy
+歪み=20.0
+動き=拍ごとに脈打つ

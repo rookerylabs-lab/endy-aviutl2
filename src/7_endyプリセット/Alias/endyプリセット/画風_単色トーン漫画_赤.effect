@@ -1,0 +1,16 @@
+[Effect.0]
+effect.name=漫画調_endy
+色=2色
+トーンの色=c8323c
+明るさ=15.0
+[Effect.1]
+effect.name=印刷ザラつき_endy
+ザラつき=20.0
+紙の色をのせる=45.0
+[Effect.2]
+effect.name=RGBグロー_endy
+しきい値=70.0
+範囲(px)=40.0
+強さ(%)=70.0
+色ずれ(px)=0.0
+ちらつき=0.0

@@ -1,0 +1,11 @@
+[Effect.0]
+effect.name=歌詞ワード_endy
+出方=ランダム
+色の使い方=ランダム
+色2=ff2040
+[Effect.1]
+effect.name=文字グリッチ_endy
+[Effect.2]
+effect.name=色収差_endy
+ずらし量=8.0
+向きの変化=ランダム(縦横)
