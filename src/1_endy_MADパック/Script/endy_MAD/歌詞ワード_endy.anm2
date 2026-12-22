@@ -26,6 +26,13 @@
 --hide@c1:mode==1
 --hide@c2:mode==1
 --hide@cmode:mode==1
+--[[pixelshader@pscopy:
+cbuffer constant0 : register(b0) { float4 dummy; };
+Texture2D tS : register(t0);
+float4 pscopy(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target {
+    return tS.Load(int3(int2(pos.xy), 0));
+}
+]]
 --[[pixelshader@psoutline:
 cbuffer constant0 : register(b0) {
     float w;
@@ -81,6 +88,14 @@ float4 psmask(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target {
     return v * a;
 }
 ]]
+
+-- オブジェクトの絵をキャッシュへ退避する。動画などで失敗したら、シェーダーで一度写し直してからもう一度。
+-- それでもだめなら false（呼んだ側は何も変えずに終わる：映像の代わりに文字などだけが映るのを防ぐ）
+local function endySave(name)
+    if obj.copybuffer(name, "object") then return true end
+    pcall(obj.pixelshader, "pscopy", "object", { "object" }, { 0, 0, 0, 0 }, "copy", "clamp")
+    return obj.copybuffer(name, "object")
+end
 
 -- ---------------------------------------------------------------- 歌詞を語に分ける
 local words = {}
@@ -189,7 +204,7 @@ if mode == 0 then
 else
     -- 映像を文字で抜く
     local W, H = obj.w, obj.h
-    obj.copybuffer("cache:endy_lyric_v", "object")
+    if not endySave("cache:endy_lyric_v") then return end
     obj.setfont(font, base, 0, 0xffffff, 0x000000, false, false, spacing)
     obj.load("text", wd.w)
     local tw, th = obj.w, obj.h

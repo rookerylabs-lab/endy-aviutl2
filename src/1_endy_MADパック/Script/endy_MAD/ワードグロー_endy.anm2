@@ -8,6 +8,13 @@
 --track@pulse:拍で脈打つ(%),0,100,0,0.1
 --track@bper:何拍ごと,0.25,8,1,0.01
 --track@bbpm:BPM(グリッド未設定時),40,300,120,0.01
+--[[pixelshader@pscopy:
+cbuffer constant0 : register(b0) { float4 dummy; };
+Texture2D tS : register(t0);
+float4 pscopy(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target {
+    return tS.Load(int3(int2(pos.xy), 0));
+}
+]]
 --[[pixelshader@pstint:
 cbuffer constant0 : register(b0) {
     float cr; float cg; float cb;
@@ -24,6 +31,14 @@ float4 pstint(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target {
     return float4(rgb, c.a);
 }
 ]]
+
+-- オブジェクトの絵をキャッシュへ退避する。動画などで失敗したら、シェーダーで一度写し直してからもう一度。
+-- それでもだめなら false（呼んだ側は何も変えずに終わる：映像の代わりに文字などだけが映るのを防ぐ）
+local function endySave(name)
+    if obj.copybuffer(name, "object") then return true end
+    pcall(obj.pixelshader, "pscopy", "object", { "object" }, { 0, 0, 0, 0 }, "copy", "clamp")
+    return obj.copybuffer(name, "object")
+end
 
 if obj.w <= 0 or obj.h <= 0 then return end
 
@@ -48,7 +63,7 @@ local cr = math.floor(gcol / 65536) % 256 / 255
 local cg = math.floor(gcol / 256) % 256 / 255
 local cb = gcol % 256 / 255
 
-obj.copybuffer("cache:endy_wg_src", "object")
+if not endySave("cache:endy_wg_src") then return end
 -- 広い光
 obj.pixelshader("pstint", "object", "object", { cr, cg, cb, 0, 0, 0, 0, 0 }, "copy")
 obj.effect("ぼかし", "範囲", R, "サイズ固定", 1)

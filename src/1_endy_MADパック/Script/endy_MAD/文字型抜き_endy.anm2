@@ -11,6 +11,13 @@
 --select@outside:文字の外,消す=0,暗く残す=1
 --track@dim:外の明るさ,0,100,25,0.1
 --hide@dim:outside==0
+--[[pixelshader@pscopy:
+cbuffer constant0 : register(b0) { float4 dummy; };
+Texture2D tS : register(t0);
+float4 pscopy(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target {
+    return tS.Load(int3(int2(pos.xy), 0));
+}
+]]
 --[[pixelshader@psmain:
 cbuffer constant0 : register(b0) {
     float W;
@@ -41,9 +48,17 @@ float4 psmain(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target {
 }
 ]]
 
+-- オブジェクトの絵をキャッシュへ退避する。動画などで失敗したら、シェーダーで一度写し直してからもう一度。
+-- それでもだめなら false（呼んだ側は何も変えずに終わる：映像の代わりに文字などだけが映るのを防ぐ）
+local function endySave(name)
+    if obj.copybuffer(name, "object") then return true end
+    pcall(obj.pixelshader, "pscopy", "object", { "object" }, { 0, 0, 0, 0 }, "copy", "clamp")
+    return obj.copybuffer(name, "object")
+end
+
 -- 映像を退避 → 文字を画像として作る → 映像に戻して文字の形で抜く
 local W, H = obj.w, obj.h
-obj.copybuffer("cache:endy_typemask_v", "object")
+if not endySave("cache:endy_typemask_v") then return end
 obj.setfont(font, size, 0, 0xffffff, 0x000000, bold == 1, false, spacing)
 local ok = obj.load("text", txt)
 local tw, th = obj.w, obj.h

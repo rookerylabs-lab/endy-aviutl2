@@ -18,6 +18,13 @@
 --hide@ex:wmode~=0
 --hide@ey:wmode~=0
 --hide@wid:wmode==2
+--[[pixelshader@pscopy:
+cbuffer constant0 : register(b0) { float4 dummy; };
+Texture2D tS : register(t0);
+float4 pscopy(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target {
+    return tS.Load(int3(int2(pos.xy), 0));
+}
+]]
 --[[pixelshader@psmain:
 cbuffer constant0 : register(b0) {
     float w;
@@ -81,10 +88,18 @@ float4 psmain(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target {
     return c;
 }
 ]]
+
+-- オブジェクトの絵をキャッシュへ退避する。動画などで失敗したら、シェーダーで一度写し直してからもう一度。
+-- それでもだめなら false（呼んだ側は何も変えずに終わる：映像の代わりに文字などだけが映るのを防ぐ）
+local function endySave(name)
+    if obj.copybuffer(name, "object") then return true end
+    pcall(obj.pixelshader, "pscopy", "object", { "object" }, { 0, 0, 0, 0 }, "copy", "clamp")
+    return obj.copybuffer(name, "object")
+end
 local W, H = obj.w, obj.h
 if W <= 0 or H <= 0 then return end
 local k = prog / 100
-obj.copybuffer("cache:endy_glass_v", "object")
+if not endySave("cache:endy_glass_v") then return end
 
 -- 拭いた跡を、丸い筆を並べて白く描く（左上が 0,0）
 local pts = {}
