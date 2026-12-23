@@ -6,6 +6,20 @@
 --check@rev:遅れる向きを逆に,0
 --select@outside:最初の部分,そのまま=0,止める=1
 
+-- 絵を読み直すと、上のエフェクトが決めた拡大・位置・回転などが元に戻ってしまう。覚えておいて、読んだ後に戻す
+local endyKeys = { "zoom", "aspect", "sx", "sy", "sz", "ox", "oy", "oz", "rx", "ry", "rz", "cx", "cy", "cz", "alpha" }
+local function endyLoad(...)
+    local old = {}
+    for i, k in ipairs(endyKeys) do old[i] = obj[k] end
+    local a, b, c = obj.load(...)
+    if not obj.getinfo("filter") then
+        for i, k in ipairs(endyKeys) do
+            if old[i] ~= nil and obj[k] ~= old[i] then obj[k] = old[i] end
+        end
+    end
+    return a, b, c
+end
+
 local file = obj.getvalue("動画ファイル", "ファイル")
 if not file or file == "" then return end
 local W, H = obj.w, obj.h
@@ -33,7 +47,7 @@ for i = 0, N - 1 do
     local tt = obj.time - rank * delay / fr
     if tt < 0 then tt = (outside == 1) and 0 or tt end
     if tt < 0 then tt = 0 end
-    obj.load("movie", file, math.max(posAt(tt), 0))
+    endyLoad("movie", file, math.max(posAt(tt), 0))
     local iw, ih = obj.w, obj.h
     if iw > 0 and ih > 0 then
         if dir == 1 then
@@ -48,5 +62,5 @@ for i = 0, N - 1 do
     end
 end
 obj.setoption("drawtarget", "framebuffer")
-obj.load("tempbuffer")
+endyLoad("tempbuffer")
 obj.setoption("draw_state", false)

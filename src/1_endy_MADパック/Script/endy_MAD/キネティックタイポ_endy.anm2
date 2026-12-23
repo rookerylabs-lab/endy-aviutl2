@@ -1,5 +1,5 @@
 --label:endy\文字
---information:キネティックタイポ (endy) v0.1 ※テキストの「個別オブジェクト」をONにして使う
+--information:キネティックタイポ (endy) v0.2 ※テキストの「個別オブジェクト」をONにして使う。歌詞ワードの下に付けると、1語ごとに動く
 --select@style:スタイル,スラム=0,ポップ=1,フェード上昇=2,回転イン=3,ランダム落下=4,タイプライター=5
 --track@delay:文字の遅れ(秒),0,1,0.05,0.001
 --track@dur:動きの時間(秒),0.01,3,0.35,0.01
@@ -10,6 +10,16 @@
 
 local n = math.max(obj.num, 1)
 local i = obj.index or 0
+
+-- いつもはオブジェクトの頭から数える。すぐ上が歌詞ワードなら、その語が出てから数える（1語ごとに動き直す）
+local now, total, word = obj.time, obj.totaltime, 0
+if global then
+    local id, fr, a, b, c = string.match(global.endy_word or "", "^([^,]*),([^,]*),([^,]*),([^,]*),([^,]*)$")
+    if id == tostring(obj.id) and fr == tostring(obj.frame) then
+        now, total, word = tonumber(a), tonumber(b), tonumber(c)
+    end
+    global.endy_word = ""
+end
 
 -- この文字が何番目に動き出すか
 local rank
@@ -30,10 +40,10 @@ local function progress(t)
     return p
 end
 
-local p = progress(obj.time)
+local p = progress(now)
 if exit == 1 then
     -- 終わりに向かって、同じ順番で逆再生して退場
-    p = math.min(p, progress(obj.totaltime - obj.time))
+    p = math.min(p, progress(total - now))
 end
 
 local k = power / 100
@@ -68,16 +78,16 @@ elseif style == 3 then
 elseif style == 4 then
     -- ランダム落下：上からばらばらに落ちて着地
     local e  = outBack(p)
-    local rx = obj.rand(-1000, 1000, -(i + 101), 0) / 1000
+    local rx = obj.rand(-1000, 1000, -(i + 101), word) / 1000
     obj.oy    = obj.oy - 300 * k * (1 - e)
     obj.ox    = obj.ox + 40 * k * rx * (1 - e)
     obj.rz    = obj.rz + 30 * k * rx * (1 - e)
     obj.alpha = obj.alpha * math.min(1, p * 4)
 else
     -- タイプライター：遅れの時間ごとに1文字ずつ出る（動きの時間は使わない）
-    local shown = obj.time >= rank * delay
+    local shown = now >= rank * delay
     if exit == 1 then
-        shown = shown and (obj.totaltime - obj.time) >= rank * delay
+        shown = shown and (total - now) >= rank * delay
     end
     obj.alpha = obj.alpha * (shown and 1 or 0)
 end

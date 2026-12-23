@@ -1,5 +1,5 @@
 --label:endy\文字
---information:歌詞ワード (endy) v0.2 ※歌詞を「/」で区切ると、拍ごとに1語ずつ画面いっぱいに出す（//で2拍）。図形に付ける。動画に付けて「映像を文字で抜く」もできる
+--information:歌詞ワード (endy) v0.3 ※歌詞を「/」で区切ると、拍ごとに1語ずつ画面いっぱいに出す（//で2拍）。図形に付ける。動画に付けると「映像を文字で抜く」「映像も文字も表示」もできる
 --text@lyr:歌詞（/で区切る・//で2拍）,I/DONT/THINK/YOU//KNOW/WHAT/YOU/WANT
 --select@timing:切り替え,拍ごと(BPM)=0,秒ごと=1
 --track@per:1語の拍数,0.25,8,1,0.01
@@ -12,17 +12,19 @@
 --track@fill:横の埋め方(%),10,150,88,0.1
 --track@maxh:高さの上限(%),5,100,55,0.1
 --track@tall:縦伸ばし(%),50,250,115,0.1
---select@mode:表示,文字を表示=0,映像を文字で抜く=1
+--select@mode:表示,文字を表示=0,映像を文字で抜く=1,映像も文字も表示=2
 --color@c1:色1,0xffffff
 --color@c2:色2,0xffd419
 --select@cmode:色の使い方,色1だけ=0,交互=1,ランダム=2
 --check@outl:縁だけの語を混ぜる,1
 --check@spread:字間ばらしの語を混ぜる,1
 --select@entry:出方,パッ=0,ドン=1,ズーム=2,スライド=3,ランダム=4
+--track@etime:出方の長さ(秒),0.03,1,0.2,0.01
 --track@jit:位置のブレ(px),0,300,30,0.1
 --track@shake:揺れ(px),0,60,4,0.1
 --check@upper:英字を大文字に,1
 --check@loop:最後まで行ったら繰り返す,0
+--hide@etime:entry==0
 --hide@c1:mode==1
 --hide@c2:mode==1
 --hide@cmode:mode==1
@@ -52,6 +54,20 @@ float4 psoutline(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target {
     return c * (1.0 - m);
 }
 ]]
+--[[pixelshader@psover:
+cbuffer constant0 : register(b0) {
+    float cr; float cg; float cb;    // 文字の色
+    float only;                      // 1=文字だけ / 0=映像の上に文字
+};
+Texture2D tex0 : register(t0);       // 映像
+Texture2D tex1 : register(t1);       // 映像と同じ大きさの、文字の形
+float4 psover(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target {
+    int3 p = int3(int2(pos.xy), 0);
+    float a = tex1.Load(p).a;
+    float4 v = tex0.Load(p) * (1.0 - only);
+    return float4(cr, cg, cb, 1.0) * a + v * (1.0 - a);
+}
+]]
 --[[pixelshader@psmask:
 cbuffer constant0 : register(b0) {
     float W;
@@ -64,6 +80,7 @@ cbuffer constant0 : register(b0) {
     float orad;     // 縁の太さ（文字画像のpx）
     float srcw;     // 文字画像の元のサイズ
     float srch;
+    float full;     // 1=映像を使わず、文字の形だけを出す
 };
 Texture2D    tex0 : register(t0);
 Texture2D    tex1 : register(t1);
@@ -85,9 +102,23 @@ float4 psmask(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target {
         }
         a *= 1.0 - m;
     }
-    return v * a;
+    return (full > 0.5 ? float4(1.0, 1.0, 1.0, 1.0) : v) * a;
 }
 ]]
+
+-- 絵を読み直すと、上のエフェクトが決めた拡大・位置・回転などが元に戻ってしまう。覚えておいて、読んだ後に戻す
+local endyKeys = { "zoom", "aspect", "sx", "sy", "sz", "ox", "oy", "oz", "rx", "ry", "rz", "cx", "cy", "cz", "alpha" }
+local function endyLoad(...)
+    local old = {}
+    for i, k in ipairs(endyKeys) do old[i] = obj[k] end
+    local a, b, c = obj.load(...)
+    if not obj.getinfo("filter") then
+        for i, k in ipairs(endyKeys) do
+            if old[i] ~= nil and obj[k] ~= old[i] then obj[k] = old[i] end
+        end
+    end
+    return a, b, c
+end
 
 -- オブジェクトの絵をキャッシュへ退避する。動画などで失敗したら、シェーダーで一度写し直してからもう一度。
 -- それでもだめなら false（呼んだ側は何も変えずに終わる：映像の代わりに文字などだけが映るのを防ぐ）
@@ -96,6 +127,8 @@ local function endySave(name)
     pcall(obj.pixelshader, "pscopy", "object", { "object" }, { 0, 0, 0, 0 }, "copy", "clamp")
     return obj.copybuffer(name, "object")
 end
+
+if global then global.endy_lyric, global.endy_word = "", "" end
 
 -- ---------------------------------------------------------------- 歌詞を語に分ける
 local words = {}
@@ -111,7 +144,7 @@ for tok in string.gmatch(src .. "/", "([^/]*)/") do
     end
 end
 if #words == 0 then
-    obj.alpha = 0
+    if mode ~= 2 then obj.alpha = 0 end    -- 「映像も文字も表示」の時は、映像は残す
     return
 end
 local total = 0
@@ -138,7 +171,7 @@ else
     u = obj.time / sec
 end
 if u < 0 then
-    obj.alpha = 0
+    if mode ~= 2 then obj.alpha = 0 end    -- 「映像も文字も表示」の時は、映像は残す
     return
 end
 if loop == 1 then
@@ -161,10 +194,19 @@ local col = c1
 if cmode == 1 and idx % 2 == 0 then col = c2 end
 if cmode == 2 and obj.rand(0, 1, 52, idx) == 1 then col = c2 end
 local e = entry
-if e == 4 then e = obj.rand(0, 3, 53, idx) end
+if e == 4 then
+    -- ランダム：ドン・ズーム・スライドから選ぶ。前の語と同じ出方は続けない
+    local prev = -1
+    for i = 1, idx do
+        local v = obj.rand(0, 2, 53, i)
+        if v == prev then v = (v + 1 + obj.rand(0, 1, 59, i)) % 3 end
+        prev = v
+    end
+    e = prev + 1
+end
 
 local function easeOut(k) return 1 - (1 - k) ^ 3 end
-local k = math.min(tIn / 0.14, 1)
+local k = math.min(tIn / math.min(etime, unitSec * wd.len * 0.8), 1)   -- 語が短い時は、出ている間に終わらせる
 local scale, sx = 1, 0
 if e == 1 then
     scale = 1 + 0.6 * (1 - k) ^ 3
@@ -188,8 +230,12 @@ local base = 200
 local spacing = isSpread and math.floor(base * 0.6) or 0
 
 if mode == 0 then
+    -- 下に付けたキネティックタイポが、語ごとに動き直せるように、この語の時間を伝える
+    if global then
+        global.endy_word = string.format("%s,%s,%.6f,%.6f,%d", tostring(obj.id), tostring(obj.frame), tIn, unitSec * wd.len, idx)
+    end
     obj.setfont(font, base, 0, col, col, false, false, spacing)
-    if not obj.load("text", wd.w) or obj.w <= 0 then
+    if not endyLoad("text", wd.w) or obj.w <= 0 then
         obj.alpha = 0
         return
     end
@@ -206,7 +252,7 @@ else
     local W, H = obj.w, obj.h
     if not endySave("cache:endy_lyric_v") then return end
     obj.setfont(font, base, 0, 0xffffff, 0x000000, false, false, spacing)
-    obj.load("text", wd.w)
+    endyLoad("text", wd.w)
     local tw, th = obj.w, obj.h
     local ok = (tw > 0 and th > 0 and (tw ~= W or th ~= H))
     if ok then obj.copybuffer("cache:endy_lyric_t", "object") end
@@ -214,7 +260,16 @@ else
     if ok then
         local fit = math.min(W * fill / 100 / tw, H * maxh / 100 / (th * tall / 100)) * scale
         obj.pixelshader("psmask", "object", { "object", "cache:endy_lyric_t" },
-            { W, H, tw * fit, th * fit * tall / 100, jx + sx, jy, isOutline and 1 or 0, 5, tw, th },
+            { W, H, tw * fit, th * fit * tall / 100, jx + sx, jy, isOutline and 1 or 0, 5, tw, th, mode == 2 and 1 or 0 },
             "copy", "clamp")
+        if mode == 2 then
+            -- 映像の上に文字を重ねる。文字だけの絵は取っておく（下にワードグローがあれば、文字だけを光らせる）
+            local R, G, B = math.floor(col / 65536) % 256 / 255, math.floor(col / 256) % 256 / 255, col % 256 / 255
+            obj.copybuffer("cache:endy_lyric_m", "object")
+            obj.pixelshader("psover", "object", { "cache:endy_lyric_v", "cache:endy_lyric_m" }, { R, G, B, 1 }, "copy", "clamp")
+            obj.copybuffer("cache:endy_lyric_fg", "object")
+            obj.pixelshader("psover", "object", { "cache:endy_lyric_v", "cache:endy_lyric_m" }, { R, G, B, 0 }, "copy", "clamp")
+            if global then global.endy_lyric = table.concat({ obj.id, obj.frame, W, H }, ",") end
+        end
     end
 end

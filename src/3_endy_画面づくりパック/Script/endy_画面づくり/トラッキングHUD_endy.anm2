@@ -15,6 +15,20 @@
 --track@jit:ブレ(px),0,30,0,0.1
 --check@hideobj:元の見た目を消す,1
 
+-- 絵を読み直すと、上のエフェクトが決めた拡大・位置・回転などが元に戻ってしまう。覚えておいて、読んだ後に戻す
+local endyKeys = { "zoom", "aspect", "sx", "sy", "sz", "ox", "oy", "oz", "rx", "ry", "rz", "cx", "cy", "cz", "alpha" }
+local function endyLoad(...)
+    local old = {}
+    for i, k in ipairs(endyKeys) do old[i] = obj[k] end
+    local a, b, c = obj.load(...)
+    if not obj.getinfo("filter") then
+        for i, k in ipairs(endyKeys) do
+            if old[i] ~= nil and obj[k] ~= old[i] then obj[k] = old[i] end
+        end
+    end
+    return a, b, c
+end
+
 local function rgb(c)
     return math.floor(c / 65536) % 256 / 255, math.floor(c / 256) % 256 / 255, c % 256 / 255
 end
@@ -103,7 +117,7 @@ if n == 0 then
 end
 n = math.floor(n + flow * obj.time)
 obj.setfont(font, fsize, 0, col, col)
-obj.load("text", tostring(n))
+endyLoad("text", tostring(n))
 local tw, th = obj.w, obj.h
 local ox, oy
 if npos == 0 then

@@ -21,6 +21,20 @@
 --track@movoff:コマごとの再生のずれ(秒),0,60,1.5,0.01
 --hide@movoff:playmov==0
 
+-- 絵を読み直すと、上のエフェクトが決めた拡大・位置・回転などが元に戻ってしまう。覚えておいて、読んだ後に戻す
+local endyKeys = { "zoom", "aspect", "sx", "sy", "sz", "ox", "oy", "oz", "rx", "ry", "rz", "cx", "cy", "cz", "alpha" }
+local function endyLoad(...)
+    local old = {}
+    for i, k in ipairs(endyKeys) do old[i] = obj[k] end
+    local a, b, c = obj.load(...)
+    if not obj.getinfo("filter") then
+        for i, k in ipairs(endyKeys) do
+            if old[i] ~= nil and obj[k] ~= old[i] then obj[k] = old[i] end
+        end
+    end
+    return a, b, c
+end
+
 local function rgb(c)
     return math.floor(c / 65536) % 256 / 255, math.floor(c / 256) % 256 / 255, c % 256 / 255
 end
@@ -46,9 +60,9 @@ local function loadFrameOf(k, i)
         local t = 0
         if playmov == 1 or playmov == true then t = obj.time + i * movoff end
         if durs[k] > 0 then t = t % math.max(durs[k] - 0.05, 0.05) end
-        obj.load("movie", f, math.max(t, 0))
+        endyLoad("movie", f, math.max(t, 0))
     else
-        obj.load("image", f)
+        endyLoad("image", f)
     end
 end
 if useSelf then

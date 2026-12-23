@@ -89,6 +89,20 @@ float4 psmain(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target {
 }
 ]]
 
+-- 絵を読み直すと、上のエフェクトが決めた拡大・位置・回転などが元に戻ってしまう。覚えておいて、読んだ後に戻す
+local endyKeys = { "zoom", "aspect", "sx", "sy", "sz", "ox", "oy", "oz", "rx", "ry", "rz", "cx", "cy", "cz", "alpha" }
+local function endyLoad(...)
+    local old = {}
+    for i, k in ipairs(endyKeys) do old[i] = obj[k] end
+    local a, b, c = obj.load(...)
+    if not obj.getinfo("filter") then
+        for i, k in ipairs(endyKeys) do
+            if old[i] ~= nil and obj[k] ~= old[i] then obj[k] = old[i] end
+        end
+    end
+    return a, b, c
+end
+
 -- オブジェクトの絵をキャッシュへ退避する。動画などで失敗したら、シェーダーで一度写し直してからもう一度。
 -- それでもだめなら false（呼んだ側は何も変えずに終わる：映像の代わりに文字などだけが映るのを防ぐ）
 local function endySave(name)
@@ -142,10 +156,10 @@ if k > 0 and wid > 0 and wmode ~= 2 then
 end
 obj.setoption("drawtarget", "tempbuffer", W, H)
 if #pts > 0 then
-    obj.load("figure", "円", 0xffffff, math.max(math.floor(wid), 2))
+    endyLoad("figure", "円", 0xffffff, math.max(math.floor(wid), 2))
     for _, q in ipairs(pts) do obj.draw(q[1] - W / 2, q[2] - H / 2) end
 end
-obj.load("tempbuffer")
+endyLoad("tempbuffer")
 if #pts > 0 then obj.effect("ぼかし", "範囲", math.max(wid * 0.08, 2), "サイズ固定", 1) end
 obj.copybuffer("cache:endy_glass_m", "object")
 obj.copybuffer("object", "cache:endy_glass_v")

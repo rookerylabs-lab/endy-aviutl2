@@ -1,6 +1,6 @@
 --label:endy\文字
 --filter
---information:ワードグロー (endy) v0.1 ※文字（歌詞ワード・テキスト）や図形のまわりを光らせる。歌詞ワードの下に付ける。光らせ方：外に光る／ネオン管（芯が白く光る）／文字ごと光る。「拍で脈打つ」で拍に合わせて光が強くなる
+--information:ワードグロー (endy) v0.2 ※文字（歌詞ワード・テキスト）や図形のまわりを光らせる。歌詞ワードのすぐ下に付ける（「映像も文字も表示」の時は、文字だけが光る）。光らせ方：外に光る／ネオン管（芯が白く光る）／文字ごと光る。「拍で脈打つ」で拍に合わせて光が強くなる
 --select@gmode:光らせ方,外に光る=0,ネオン管=1,文字ごと光る=2
 --color@gcol:光の色,0x45e6ff
 --track@rad:光の広がり(px),1,200,24,0.1
@@ -32,6 +32,20 @@ float4 pstint(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target {
 }
 ]]
 
+-- 絵を読み直すと、上のエフェクトが決めた拡大・位置・回転などが元に戻ってしまう。覚えておいて、読んだ後に戻す
+local endyKeys = { "zoom", "aspect", "sx", "sy", "sz", "ox", "oy", "oz", "rx", "ry", "rz", "cx", "cy", "cz", "alpha" }
+local function endyLoad(...)
+    local old = {}
+    for i, k in ipairs(endyKeys) do old[i] = obj[k] end
+    local a, b, c = obj.load(...)
+    if not obj.getinfo("filter") then
+        for i, k in ipairs(endyKeys) do
+            if old[i] ~= nil and obj[k] ~= old[i] then obj[k] = old[i] end
+        end
+    end
+    return a, b, c
+end
+
 -- オブジェクトの絵をキャッシュへ退避する。動画などで失敗したら、シェーダーで一度写し直してからもう一度。
 -- それでもだめなら false（呼んだ側は何も変えずに終わる：映像の代わりに文字などだけが映るのを防ぐ）
 local function endySave(name)
@@ -54,8 +68,12 @@ end
 local R = rad * (0.85 + 0.15 * k)
 local S = str / 100 * k
 
+-- すぐ上の歌詞ワードが「映像も文字も表示」なら、映像の上の文字だけを光らせる
+local lyric = global and global.endy_lyric == table.concat({ obj.id, obj.frame, obj.w, obj.h }, ",")
+if global then global.endy_lyric = "" end
+
 local m = math.ceil(R * 2.2) + 2
-if not obj.getinfo("filter") then
+if not lyric and not obj.getinfo("filter") then
     obj.effect("領域拡張", "上", m, "下", m, "左", m, "右", m)
 end
 local W, H = obj.w, obj.h
@@ -64,17 +82,29 @@ local cg = math.floor(gcol / 256) % 256 / 255
 local cb = gcol % 256 / 255
 
 if not endySave("cache:endy_wg_src") then return end
+local glow = "cache:endy_wg_src"        -- 光らせる物
+if lyric then
+    if obj.copybuffer("object", "cache:endy_lyric_fg") then
+        glow = "cache:endy_lyric_fg"
+    else
+        lyric = false
+    end
+end
 -- 広い光
 obj.pixelshader("pstint", "object", "object", { cr, cg, cb, 0, 0, 0, 0, 0 }, "copy")
 obj.effect("ぼかし", "範囲", R, "サイズ固定", 1)
 obj.copybuffer("cache:endy_wg_wide", "object")
 -- 近い光
-obj.copybuffer("object", "cache:endy_wg_src")
+obj.copybuffer("object", glow)
 obj.pixelshader("pstint", "object", "object", { cr, cg, cb, 0.3, 0, 0, 0, 0 }, "copy")
 obj.effect("ぼかし", "範囲", math.max(R * 0.3, 1), "サイズ固定", 1)
 obj.copybuffer("cache:endy_wg_near", "object")
 
 obj.setoption("drawtarget", "tempbuffer", W, H)
+if lyric then                           -- 先に映像を敷く
+    obj.copybuffer("object", "cache:endy_wg_src")
+    obj.draw(0, 0, 0, 1, 1)
+end
 obj.copybuffer("object", "cache:endy_wg_wide")
 local a = S
 while a > 0 do
@@ -84,11 +114,11 @@ end
 obj.copybuffer("object", "cache:endy_wg_near")
 obj.draw(0, 0, 0, 1, math.min(S * 0.8, 1))
 -- 本体
-obj.copybuffer("object", "cache:endy_wg_src")
+obj.copybuffer("object", glow)
 if gmode == 1 then
     obj.pixelshader("pstint", "object", "object", { cr, cg, cb, 0.85, 0, 0, 0, 0 }, "copy")   -- ネオン管：芯は白っぽく
 elseif gmode == 2 then
     obj.pixelshader("pstint", "object", "object", { cr, cg, cb, 0.35, 0.25, 0, 0, 0 }, "copy") -- 文字ごと光の色に
 end
 obj.draw(0, 0, 0, 1, 1)
-obj.load("tempbuffer")
+endyLoad("tempbuffer")

@@ -31,6 +31,20 @@ float4 psjit(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target {
 }
 ]]
 
+-- 絵を読み直すと、上のエフェクトが決めた拡大・位置・回転などが元に戻ってしまう。覚えておいて、読んだ後に戻す
+local endyKeys = { "zoom", "aspect", "sx", "sy", "sz", "ox", "oy", "oz", "rx", "ry", "rz", "cx", "cy", "cz", "alpha" }
+local function endyLoad(...)
+    local old = {}
+    for i, k in ipairs(endyKeys) do old[i] = obj[k] end
+    local a, b, c = obj.load(...)
+    if not obj.getinfo("filter") then
+        for i, k in ipairs(endyKeys) do
+            if old[i] ~= nil and obj[k] ~= old[i] then obj[k] = old[i] end
+        end
+    end
+    return a, b, c
+end
+
 local fr = obj.framerate
 local f  = obj.frame
 
@@ -68,7 +82,7 @@ if f ~= segStart then
         else
             pos = ph                     -- 再生位置を動かしている（再生範囲など）場合はその値
         end
-        obj.load("movie", file, pos)
+        endyLoad("movie", file, pos)
         -- 下にあるAI切り抜きに「止めているコマ」を伝える（AI切り抜きが読んだら消す）
         endy_koma_hold = { layer = obj.layer, frame = obj.frame, pos = pos }
     end

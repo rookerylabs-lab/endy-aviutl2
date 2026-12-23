@@ -12,6 +12,20 @@
 --hide@speed:timing==1
 --hide@per:timing==0
 --hide@bpm:timing==0
+-- 絵を読み直すと、上のエフェクトが決めた拡大・位置・回転などが元に戻ってしまう。覚えておいて、読んだ後に戻す
+local endyKeys = { "zoom", "aspect", "sx", "sy", "sz", "ox", "oy", "oz", "rx", "ry", "rz", "cx", "cy", "cz", "alpha" }
+local function endyLoad(...)
+    local old = {}
+    for i, k in ipairs(endyKeys) do old[i] = obj[k] end
+    local a, b, c = obj.load(...)
+    if not obj.getinfo("filter") then
+        for i, k in ipairs(endyKeys) do
+            if old[i] ~= nil and obj[k] ~= old[i] then obj[k] = old[i] end
+        end
+    end
+    return a, b, c
+end
+
 local t
 if timing == 0 then
     t = obj.time * speed
@@ -60,4 +74,4 @@ for k = 0, 40 do
     obj.copybuffer("object", "cache:endy_droste")
     obj.draw(0, 0, 0, z, 1, 0, 0, ang)
 end
-obj.load("tempbuffer")
+endyLoad("tempbuffer")
